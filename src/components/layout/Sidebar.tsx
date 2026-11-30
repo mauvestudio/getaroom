@@ -17,6 +17,7 @@ import {
   parseStoredCollapseState,
   toggleCollapseRecord,
 } from "./sidebar-collapse-utils";
+import { describeSessionAi } from "../../lib/session-ai";
 import { ProjectIcon } from "./ProjectIcon";
 import {
   Folder,
@@ -1045,13 +1046,18 @@ export function Sidebar({ onCloseMobile, isMobile, onOpenSettings, onOpenSearch 
       </div>
     );
     if (!branch) return titleLine;
+    const ai = describeSessionAi(session.provider, session.model);
     // Comme Paseo : titre, puis branche sous le titre (alignée sur le texte, après l'indicateur de statut).
     return (
       <div className="flex min-w-0 flex-col gap-0.5">
         {titleLine}
         <div className="flex min-w-0 items-center gap-1 pl-6 text-xs text-muted-foreground">
           <GitBranch aria-hidden="true" className="size-3 shrink-0 pointer-events-none" />
-          <span className="truncate">{branch}</span>
+          <span className="max-w-[45%] shrink-0 truncate">{branch}</span>
+          {ai.label && (
+            // Quelle IA pour cette session (fournisseur · modèle) ; le modèle exact en infobulle.
+            <span className="min-w-0 truncate" title={ai.title}>· {ai.label}</span>
+          )}
         </div>
       </div>
     );
