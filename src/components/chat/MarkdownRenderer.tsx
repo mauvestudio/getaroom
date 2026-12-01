@@ -8,6 +8,9 @@ import { clsx } from "clsx";
 import { PressButton } from "../ui/button";
 import { LocalFileImage } from "./LocalFileImage";
 import { localFilePath } from "../../lib/local-file-url";
+import { homeFromCwd, parseFileReference, resolveFilePath } from "../../lib/file-links";
+import { isWebUrl, openExternalUrl, openLocalPath } from "../../lib/open-external";
+import { useFileLinkCwd } from "./FileLinkContext";
 
 // Prism language components
 import "prismjs/components/prism-bash";
@@ -29,6 +32,77 @@ import "prismjs/components/prism-go";
  */
 export function urlTransform(url: string, key?: string): string {
   return key === "src" && url.toLowerCase().startsWith("file://") ? url : defaultUrlTransform(url);
+}
+
+/** Couleur des liens et chemins (Paseo : accentBright, sans soulignement ; souligné au survol). */
+const LINK_CLASS = "text-[var(--link)] no-underline hover:underline underline-offset-2 cursor-pointer";
+
+/** Chemin cité par l'agent : ouvert dans le Finder / l'app par défaut (fichiers exécutables seulement montrés). */
+function FilePathLink({ path, children, code = false, compact = false }: { path: string; children: React.ReactNode; code?: boolean; compact?: boolean }) {
+  const cwd = useFileLinkCwd();
+  const [failed, setFailed] = useState(false);
+  const absolute = resolveFilePath(path, cwd, homeFromCwd(cwd));
+  if (!absolute || !cwd) {
+    return code ? <InlineCode compact={compact}>{children}</InlineCode> : <>{children}</>;
+  }
+  const open = async (event: React.MouseEvent) => {
+    event.preventDefault();
+    const ok = await openLocalPath(absolute);
+    setFailed(!ok);
+    if (!ok) setTimeout(() => setFailed(false), 2000);
+  };
+  const title = failed ? `Impossible d’ouvrir ${absolute}` : `Ouvrir ${absolute}`;
+  return code ? (
+    <code
+      role="link"
+      tabIndex={0}
+      title={title}
+      onClick={open}
+      onKeyDown={(event) => { if (event.key === "Enter") void open(event as unknown as React.MouseEvent); }}
+      className={clsx(INLINE_CODE_CLASS(compact), LINK_CLASS, failed && "line-through opacity-70")}
+    >
+      {children}
+    </code>
+  ) : (
+    <a href={absolute} title={title} onClick={open} className={clsx(LINK_CLASS, failed && "line-through opacity-70")}>
+      {children}
+    </a>
+  );
+}
+
+/** Code inline (Paseo) : police mono, couleur du texte, fond surface2, sans bordure. */
+const INLINE_CODE_CLASS = (compact: boolean) =>
+  clsx(
+    "font-mono font-normal rounded break-all [overflow-wrap:anywhere] bg-muted",
+    compact ? "px-1 py-0.5 text-[11px]" : "px-1.5 py-0.5 text-[0.85em]",
+  );
+
+function InlineCode({ children, compact }: { children: React.ReactNode; compact: boolean }) {
+  return <code className={clsx(INLINE_CODE_CLASS(compact), "text-foreground")}>{children}</code>;
+}
+
+function MarkdownLink({ node: _node, href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { node?: unknown }) {
+  if (isWebUrl(href)) {
+    return (
+      <a
+        {...props}
+        href={href}
+        rel="noopener noreferrer"
+        title={href}
+        className={LINK_CLASS}
+        onClick={(event) => {
+          event.preventDefault();
+          void openExternalUrl(href);
+        }}
+      >
+        {children}
+      </a>
+    );
+  }
+  // Lien relatif ([Sidebar.tsx](src/components/layout/Sidebar.tsx:12)) : c'est un chemin de fichier.
+  const reference = href ? parseFileReference(decodeURI(href)) : null;
+  if (reference) return <FilePathLink path={reference.path}>{children}</FilePathLink>;
+  return <span className={LINK_CLASS}>{children}</span>;
 }
 
 const IMAGE_CLASS = "my-3 max-w-full rounded-lg border border-border object-contain max-h-96";
@@ -306,19 +380,10 @@ export function MarkdownRenderer({
               const codeText = String(children || "").replace(/\n$/, "");
               return <CodeBlock code={codeText} language={language} compact={isThought} />;
             }
-            return (
-              <code
-                className={clsx(
-                  "font-mono font-medium border break-all [overflow-wrap:anywhere]",
-                  isThought
-                    ? "px-1.5 py-0.5 rounded bg-muted/60 text-[11px] text-foreground border-border/30"
-                    : "px-1.5 py-0.5 rounded-md bg-muted text-[12px] text-foreground border-border/40",
-                )}
-                {...props}
-              >
-                {children}
-              </code>
-            );
+            const inlineText = typeof children === "string" ? children : Array.isArray(children) && children.every((c) => typeof c === "string") ? children.join("") : null;
+            const reference = inlineText ? parseFileReference(inlineText) : null;
+            if (reference) return <FilePathLink path={reference.path} code compact={isThought}>{children}</FilePathLink>;
+            return <InlineCode compact={isThought}>{children}</InlineCode>;
           },
           h1({ children, ...props }) {
             return (
@@ -510,19 +575,7 @@ export function MarkdownRenderer({
               />
             );
           },
-          a({ href, children, ...props }) {
-            return (
-              <a
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-primary font-medium underline underline-offset-3 hover:opacity-80 transition-opacity"
-                {...props}
-              >
-                {children}
-              </a>
-            );
-          },
+          a: MarkdownLink,
           img: MarkdownImage,
           strong({ children, ...props }) {
             return (

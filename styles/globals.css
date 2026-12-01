@@ -80,6 +80,8 @@
   --secondary: #f4f4f5;
   --secondary-foreground: #1a1a1e;
   --muted: #f4f4f5;
+  /* Liens et chemins du chat : « accentBright » du thème vert de Paseo. */
+  --link: #239956;
   --muted-foreground: #71717a;
   --accent: #f4f4f5;
   --accent-foreground: #1a1a1e;
@@ -125,6 +127,7 @@
   --secondary: #272A29;
   --secondary-foreground: #e4e4e7;
   --muted: #272A29;
+  --link: #7ccba0;
   --muted-foreground: #A1A5A4;
   --accent: #323534;
   --accent-foreground: #e4e4e7;

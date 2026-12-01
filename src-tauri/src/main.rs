@@ -14,6 +14,78 @@ const PREFERRED_PORT: u16 = 5555;
 
 struct RelayChild(Mutex<Option<CommandChild>>);
 
+/// Liens du chat : seuls http(s) et mailto sont ouverts (navigateur / client mail par défaut).
+fn is_external_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:")
+}
+
+/// L'interface elle-même (relais local) : la seule origine où la fenêtre a le droit de naviguer.
+fn is_app_origin(url: &tauri::Url) -> bool {
+    matches!(url.host_str(), Some("127.0.0.1") | Some("localhost"))
+}
+
+/// Extensions qui lanceraient un programme : on montre le fichier dans le Finder au lieu de l'ouvrir.
+const EXECUTABLE_EXTENSIONS: &[&str] = &[
+    "app", "command", "sh", "bash", "zsh", "tool", "terminal", "scpt", "applescript", "pkg", "mpkg", "dmg",
+    "workflow", "action", "jar", "py", "rb", "pl", "osascript", "webloc", "inetloc", "fileloc",
+];
+
+fn should_reveal_only(path: &std::path::Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+    if EXECUTABLE_EXTENSIONS.contains(&ext.as_str()) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if path.is_file() {
+            if let Ok(meta) = std::fs::metadata(path) {
+                return meta.permissions().mode() & 0o111 != 0;
+            }
+        }
+    }
+    false
+}
+
+fn open_with_system(args: &[&str]) -> Result<(), String> {
+    Command::new("open")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Impossible d'ouvrir : {error}"))
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    if !is_external_url(&url) {
+        return Err("Seuls les liens http(s) et mailto peuvent être ouverts.".into());
+    }
+    open_with_system(&[url.trim()])
+}
+
+/// Chemin cité par l'agent : dossier → Finder ; fichier → application par défaut ; exécutable → montré dans le Finder.
+#[tauri::command]
+fn open_local_path(path: String) -> Result<(), String> {
+    let target = std::path::PathBuf::from(&path);
+    if !target.is_absolute() {
+        return Err("Chemin relatif refusé.".into());
+    }
+    if !target.exists() {
+        return Err(format!("Introuvable : {path}"));
+    }
+    let as_str = target.to_string_lossy().to_string();
+    if should_reveal_only(&target) {
+        open_with_system(&["-R", &as_str])
+    } else {
+        open_with_system(&[&as_str])
+    }
+}
+
+
 static EXITING: AtomicBool = AtomicBool::new(false);
 
 /// Lancée depuis le Finder, l'app hérite d'un PATH minimal (/usr/bin:/bin…) : les CLI installées par
@@ -208,6 +280,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_notification::init())
+        .invoke_handler(tauri::generate_handler![open_external_url, open_local_path])
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
@@ -260,7 +333,24 @@ pub fn run() {
                 .min_inner_size(900.0, 640.0)
                 // Le gestionnaire natif de glisser-déposer capte les fichiers avant la page : sans cette ligne,
                 // les événements HTML5 `drop` (images déposées dans le chat) n'arrivent jamais au composer.
-                .disable_drag_drop_handler();
+                .disable_drag_drop_handler()
+                // Un lien cliqué ne doit jamais remplacer l'interface : http(s)/mailto partent dans le navigateur.
+                .on_navigation(|url| {
+                    if is_app_origin(url) {
+                        return true;
+                    }
+                    if is_external_url(url.as_str()) {
+                        let _ = open_with_system(&[url.as_str()]);
+                    }
+                    false
+                })
+                // target="_blank" / window.open : même traitement, sans ouvrir de fenêtre vide.
+                .on_new_window(|url, _features| {
+                    if is_external_url(url.as_str()) {
+                        let _ = open_with_system(&[url.as_str()]);
+                    }
+                    tauri::webview::NewWindowResponse::Deny
+                });
             #[cfg(target_os = "macos")]
             let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
             builder.build()?;
@@ -288,8 +378,25 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::enriched_path;
+    use super::{enriched_path, is_external_url, should_reveal_only};
     use std::fs;
+
+    #[test]
+    fn only_web_and_mail_links_are_external() {
+        assert!(is_external_url("https://paseo.sh"));
+        assert!(is_external_url("HTTP://example.com"));
+        assert!(is_external_url("mailto:a@b.c"));
+        assert!(!is_external_url("file:///etc/passwd"));
+        assert!(!is_external_url("javascript:alert(1)"));
+        assert!(!is_external_url("/Applications/Calculator.app"));
+    }
+
+    #[test]
+    fn executables_are_revealed_not_opened() {
+        assert!(should_reveal_only(std::path::Path::new("/tmp/x.command")));
+        assert!(should_reveal_only(std::path::Path::new("/Applications/Foo.app")));
+        assert!(!should_reveal_only(std::path::Path::new("/tmp/does-not-exist.ts")));
+    }
 
     fn temp_home(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("getaroom-path-{name}-{}", std::process::id()));

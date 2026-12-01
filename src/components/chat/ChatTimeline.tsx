@@ -7,6 +7,7 @@ import { PressButton } from "../ui/button";
 import { UserCard } from "./UserCard";
 import { AssistantMessage, type AssistantTurnFooter } from "./AssistantMessage";
 import { ActivityGroup } from "./ActivityGroup";
+import { FileLinkContext } from "./FileLinkContext";
 import { TodoBlock } from "./TodoBlock";
 import { CompactionMarker } from "./CompactionMarker";
 import { ApprovalCard } from "../room/ApprovalCard";
@@ -350,7 +351,11 @@ export function ChatTimeline({ onSelectPrompt }: { onSelectPrompt?: (prompt: str
     ...(gitStatus?.isGitRepo ? [{ label: "Relire les derniers changements Git", icon: <FileCode className="w-3.5 h-3.5" />, prompt: "Inspecte l'état git, les derniers commits et résume les modifications en cours." }] : []),
   ];
 
+  // Chemins cités par l'agent : cliquables seulement pour une session de ce Mac (son cwd y existe).
+  const fileLinkCwd = activeAgentId && getAgentHostId(activeAgentId) === "local" ? activeAgent?.cwd || activeWorkspace?.path || null : null;
+
   return (
+    <FileLinkContext.Provider value={{ cwd: fileLinkCwd }}>
     <div className="relative flex-1 min-h-0 overflow-hidden flex flex-col">
       {/* Scrollable Container with Shadcn ScrollArea */}
       {visualHistory && <TimelineMinimap viewportRef={scrollRef} contentRef={contentRef} revision={`${activeAgentId}:${timeline.length}:${summaryMode}`} onJump={() => { isPinnedToBottomRef.current = false; }} />}
@@ -545,5 +550,6 @@ export function ChatTimeline({ onSelectPrompt }: { onSelectPrompt?: (prompt: str
         </PressButton>
       )}
     </div>
+    </FileLinkContext.Provider>
   );
 }
