@@ -1,8 +1,9 @@
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, test } from "bun:test";
 import {
   getProjectKey,
   parseStoredProjectOrder,
   sortProjectsByOrder,
+  sortProjectsByActivity,
   reorderProjectKeys,
   getRecentSessions,
   collectDirectSessions,
@@ -287,5 +288,24 @@ describe("collectDirectSessions", () => {
   });
   it("aucun workspace local → aucune session", () => {
     expect(collectDirectSessions([{ id: "a", workspaceId: "w1" }], [])).toEqual([]);
+  });
+});
+
+describe("sortProjectsByActivity", () => {
+  const project = (name: string, direct: Array<Record<string, unknown>>, worktree: Array<Record<string, unknown>> = []) => ({
+    name,
+    directSessions: direct,
+    worktrees: [{ sessions: worktree }],
+  });
+  test("en cours d'abord, puis dernière activité, puis ordre manuel pour les projets sans session", () => {
+    const sorted = sortProjectsByActivity([
+      project("vide-a", []),
+      project("ancien", [{ status: "idle", updatedAt: "2026-11-01T10:00:00Z" }]),
+      project("recent", [], [{ status: "idle", updatedAt: "2026-12-01T10:00:00Z" }]),
+      project("vide-b", []),
+      project("travaille", [{ status: "running", updatedAt: "2026-10-01T10:00:00Z" }]),
+      project("a-valider", [{ status: "idle", requiresAttention: true, attentionReason: "permission", updatedAt: "2026-09-01T10:00:00Z" }]),
+    ]);
+    expect(sorted.map((p) => p.name)).toEqual(["travaille", "a-valider", "recent", "ancien", "vide-a", "vide-b"]);
   });
 });

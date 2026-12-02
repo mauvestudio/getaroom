@@ -62,3 +62,40 @@ export function toResponse(action: AgentPermissionAction): AgentPermissionRespon
     ? { behavior: "deny", selectedActionId: action.id, message: "Refusé par l'utilisateur" }
     : { behavior: "allow", selectedActionId: action.id };
 }
+
+const ACTION_LABELS_FR: Record<string, string> = {
+  deny: "Refuser",
+  reject: "Refuser",
+  accept: "Accepter",
+  approve: "Approuver",
+  allow: "Autoriser",
+  "allow once": "Autoriser une fois",
+  "always allow": "Toujours autoriser",
+  "allow always": "Toujours autoriser",
+  implement: "Mettre en œuvre",
+};
+
+export interface PermissionOption {
+  action: AgentPermissionAction;
+  label: string;
+  /** Action principale (Paseo : texte en couleur normale, les autres en atténué). */
+  primary: boolean;
+}
+
+/**
+ * Comme Paseo : toutes les actions proposées par l'agent, dans son ordre, une par bouton ; sans action proposée,
+ * « Refuser » et « Accepter ». Libellés anglais courants traduits, les autres gardés tels quels.
+ */
+export function permissionOptions(actions?: AgentPermissionAction[]): PermissionOption[] {
+  const list: AgentPermissionAction[] = actions && actions.length > 0 ? actions : [
+    { id: "reject", label: "Deny", behavior: "deny", variant: "danger" },
+    { id: "accept", label: "Accept", behavior: "allow", variant: "primary" },
+  ];
+  const hasPrimary = list.some((action) => action.variant === "primary");
+  const firstAllow = list.find((action) => action.behavior === "allow");
+  return list.map((action) => ({
+    action,
+    label: ACTION_LABELS_FR[action.label.trim().toLocaleLowerCase()] ?? action.label,
+    primary: hasPrimary ? action.variant === "primary" : action === firstAllow,
+  }));
+}

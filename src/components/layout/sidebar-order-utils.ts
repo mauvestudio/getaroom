@@ -156,3 +156,43 @@ export function collectDirectSessions<T extends { workspaceId?: string }>(
   const ids = new Set(directWorkspaces.map((workspace) => workspace.id));
   return ids.size === 0 ? [] : agents.filter((agent) => agent.workspaceId !== undefined && ids.has(agent.workspaceId));
 }
+
+interface ActivitySession {
+  status?: string;
+  requiresAttention?: boolean;
+  attentionReason?: string | null;
+  updatedAt?: string | number;
+  createdAt?: string | number;
+}
+
+function sessionTime(session: ActivitySession): number {
+  const value = session.updatedAt ?? session.createdAt;
+  const time = typeof value === "number" ? value : value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? time : 0;
+}
+
+/** En cours : un agent travaille ou attend une validation. */
+function isSessionActive(session: ActivitySession): boolean {
+  return session.status === "running" || (Boolean(session.requiresAttention) && session.attentionReason === "permission");
+}
+
+/**
+ * Projets en cours d'abord, puis par dernière activité (session la plus récente). Les projets sans aucune session
+ * gardent leur ordre manuel (glisser-déposer) à la fin. Tri stable.
+ */
+export function sortProjectsByActivity<T extends { directSessions: ActivitySession[]; worktrees: Array<{ sessions: ActivitySession[] }> }>(
+  items: T[],
+): T[] {
+  const scored = items.map((item, index) => {
+    const sessions = [...item.directSessions, ...item.worktrees.flatMap((worktree) => worktree.sessions)];
+    return {
+      item,
+      index,
+      active: sessions.some(isSessionActive),
+      last: sessions.reduce((max, session) => Math.max(max, sessionTime(session)), 0),
+    };
+  });
+  return scored
+    .sort((a, b) => Number(b.active) - Number(a.active) || b.last - a.last || a.index - b.index)
+    .map((entry) => entry.item);
+}

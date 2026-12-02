@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { describeApproval, pickChoices, toResponse } from "./approval-utils";
+import { describe, expect, test } from "bun:test";
+import { describeApproval, permissionOptions, pickChoices, toResponse } from "./approval-utils";
 
 const req = (o: object) => ({ id: "1", provider: "claude", name: "x", kind: "tool", ...o }) as any;
 
@@ -30,4 +30,25 @@ test("choix des boutons : défaut et actions fournies", () => {
 test("réponses : jamais d'approbation implicite", () => {
   expect(toResponse({ id: "deny", label: "", behavior: "deny" })).toMatchObject({ behavior: "deny" });
   expect(toResponse({ id: "allow_once", label: "", behavior: "allow" })).toEqual({ behavior: "allow", selectedActionId: "allow_once" });
+});
+
+describe("permissionOptions (comme Paseo)", () => {
+  test("toutes les actions de l'agent, dans l'ordre, libellés traduits", () => {
+    const options = permissionOptions([
+      { id: "deny", label: "Deny", behavior: "deny", variant: "danger" },
+      { id: "allow_always", label: "Always allow", behavior: "allow", variant: "secondary" },
+      { id: "allow_once", label: "Allow once", behavior: "allow", variant: "primary" },
+    ]);
+    expect(options.map((o) => [o.label, o.primary])).toEqual([["Refuser", false], ["Toujours autoriser", false], ["Autoriser une fois", true]]);
+  });
+  test("sans action proposée : Refuser et Accepter", () => {
+    expect(permissionOptions(undefined).map((o) => [o.action.behavior, o.label, o.primary])).toEqual([["deny", "Refuser", false], ["allow", "Accepter", true]]);
+  });
+  test("sans variante principale : la première autorisation est principale ; libellés inconnus gardés", () => {
+    const options = permissionOptions([
+      { id: "a", label: "Allow edits this session", behavior: "allow" },
+      { id: "b", label: "Deny", behavior: "deny" },
+    ]);
+    expect(options.map((o) => [o.label, o.primary])).toEqual([["Allow edits this session", true], ["Refuser", false]]);
+  });
 });

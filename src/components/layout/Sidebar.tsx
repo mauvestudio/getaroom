@@ -51,6 +51,7 @@ import {
   getProjectKey,
   parseStoredProjectOrder,
   sortProjectsByOrder,
+  sortProjectsByActivity,
   reorderProjectKeys,
   getRecentSessions,
 } from "./sidebar-order-utils";
@@ -1201,7 +1202,8 @@ export function Sidebar({ onCloseMobile, isMobile, onOpenSettings, onOpenSearch 
       };
     });
 
-    return sortByGroup(sortProjectsByOrder(items, projectOrder), (i) => i.project.rootPath);
+    // Projets en cours d'abord, puis dernière activité ; l'ordre manuel (glisser-déposer) départage les projets inactifs.
+    return sortProjectsByActivity(sortProjectsByOrder(items, projectOrder));
   }, [projects, workspaces, treeAgents, projectOrder]);
 
   const projectTree = useMemo(
@@ -1492,9 +1494,8 @@ export function Sidebar({ onCloseMobile, isMobile, onOpenSettings, onOpenSearch 
           {projectTree.map(({ project, directWorkspace, directWorkspaceIds, directSessions, worktrees }, index) => {
             const projectKey = getProjectKey(project);
             const group = projectGroup(project.rootPath);
-            const startsGroup =
-              groupFilter === "all" &&
-              (index === 0 || projectGroup(projectTree[index - 1]!.project.rootPath) !== group);
+            // Tri par activité : les univers se mélangent, plus d'intertitres (les filtres Mauve / Perso restent).
+            const startsGroup = false as boolean;
             const isProjectSelected = mode === "studio" && (activeWorkspaceId === project.id || directWorkspaceIds.includes(activeWorkspaceId ?? "") || worktrees.some((wt) => wt.workspaceId === activeWorkspaceId) || directSessions.some((session) => session.id === activeAgentId) || worktrees.some((wt) => wt.sessions.some((session) => session.id === activeAgentId)));
             const isBeingDragged = draggedProjectKey === projectKey;
             const isDropTargetAbove = dropTarget?.key === projectKey && dropTarget.position === "above";

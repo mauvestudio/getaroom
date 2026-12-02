@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { Check, FileCode, Loader2, ShieldAlert, Terminal, X } from "lucide-react";
+import { Check, Loader2, X } from "lucide-react";
 import type { AgentPermissionResponse, PendingPermission } from "../../lib/paseo/types";
 import { PendingPermissionCard } from "../chat/PendingPermissionCard";
 import { PressButton } from "../ui/button";
 import { cn } from "../../lib/utils";
-import { describeApproval, pickChoices, toResponse } from "./approval-utils";
+import { describeApproval, permissionOptions, toResponse, type PermissionOption } from "./approval-utils";
 
 interface Props {
   permission: PendingPermission;
@@ -13,9 +13,12 @@ interface Props {
   agentLabel?: string;
 }
 
-const ICON = { shell: Terminal, edit: FileCode, write: FileCode, other: ShieldAlert } as const;
-
-/** Demande d'approbation lisible d'un coup d'œil. Les questions à choix gardent le formulaire d'origine. */
+/**
+ * Demande de permission, comme la carte de Paseo : carte neutre (fond du fil, fine bordure), titre, description,
+ * détail (commande, fichier, aperçu), « Comment veux-tu continuer ? », puis une rangée de boutons bordés —
+ * une action proposée par l'agent par bouton, ✓ pour autoriser, ✕ pour refuser, l'action principale en clair.
+ * Les questions à choix gardent le formulaire dédié.
+ */
 export function ApprovalCard({ permission, onRespond, agentLabel }: Props) {
   const { request } = permission;
   const [busy, setBusy] = useState<string | null>(null);
@@ -25,16 +28,15 @@ export function ApprovalCard({ permission, onRespond, agentLabel }: Props) {
     return <PendingPermissionCard permission={permission} onRespond={onRespond} />;
   }
 
-  const v = describeApproval(request);
-  const { deny, allow, always } = pickChoices(request.actions);
-  const Icon = ICON[v.kind];
+  const view = describeApproval(request);
+  const options = permissionOptions(request.actions);
 
-  const respond = async (action: typeof allow) => {
+  const respond = async (option: PermissionOption) => {
     if (busy) return;
-    setBusy(action.id);
+    setBusy(option.action.id);
     setError(null);
     try {
-      await onRespond(toResponse(action));
+      await onRespond(toResponse(option.action));
     } catch (e) {
       setError(e instanceof Error ? e.message : "La réponse n'a pas pu être envoyée");
       setBusy(null);
@@ -44,66 +46,51 @@ export function ApprovalCard({ permission, onRespond, agentLabel }: Props) {
   return (
     <section
       role="group"
-      aria-label={v.title}
-      className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 sm:p-5 space-y-3"
+      aria-label={view.title}
+      className="my-3 flex flex-col gap-2 rounded-lg border border-border bg-background p-3 text-foreground"
     >
-      <header className="flex items-start gap-3">
-        <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
-          <Icon className="h-4 w-4 pointer-events-none" />
-        </span>
-        <div className="min-w-0">
-          {agentLabel && <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{agentLabel}</p>}
-          <h3 className="text-base font-semibold leading-snug text-foreground">{v.title}</h3>
-          {v.description && <p className="mt-0.5 text-sm text-muted-foreground">{v.description}</p>}
-        </div>
-      </header>
+      {agentLabel && <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{agentLabel}</p>}
+      <h3 className="text-[15px] leading-[22px] text-foreground">{view.title}</h3>
+      {view.description && <p className="text-[15px] leading-5 text-muted-foreground">{view.description}</p>}
 
-      {v.subject && (
-        <pre className="overflow-x-auto rounded-lg border border-border bg-background/70 px-3 py-2 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-all">
-          {v.subject}
+      {view.subject && (
+        <pre className="max-h-[200px] overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-[13px] leading-relaxed text-foreground whitespace-pre-wrap break-all">
+          {view.subject}
         </pre>
       )}
-      {v.preview && (
-        <pre className="max-h-44 overflow-auto rounded-lg border border-border bg-background/70 px-3 py-2 font-mono text-[11px] leading-relaxed text-muted-foreground whitespace-pre-wrap break-all">
-          {v.preview}
+      {view.preview && (
+        <pre className="max-h-[200px] overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-xs leading-relaxed text-muted-foreground whitespace-pre-wrap break-all">
+          {view.preview}
         </pre>
       )}
 
+      <p className="my-1 text-[15px] text-muted-foreground">Comment veux-tu continuer ?</p>
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 
-      <div className="grid grid-cols-2 gap-2.5">
-        <PressButton
-          onPress={() => respond(deny)}
-          disabled={!!busy}
-          className={cn(
-            "flex min-h-12 items-center justify-center gap-2 rounded-xl border border-border bg-background text-sm font-semibold text-foreground cursor-pointer touch-manipulation",
-            busy && "opacity-60",
-          )}
-        >
-          {busy === deny.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4 pointer-events-none" />}
-          Refuser
-        </PressButton>
-        <PressButton
-          onPress={() => respond(allow)}
-          disabled={!!busy}
-          className={cn(
-            "flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary text-sm font-semibold text-primary-foreground cursor-pointer touch-manipulation",
-            busy && "opacity-60",
-          )}
-        >
-          {busy === allow.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4 pointer-events-none" />}
-          Valider
-        </PressButton>
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+        {options.map((option) => {
+          const Icon = option.action.behavior === "allow" ? Check : X;
+          return (
+            <PressButton
+              key={option.action.id}
+              onPress={() => respond(option)}
+              disabled={!!busy}
+              className={cn(
+                "flex min-h-9 items-center justify-center gap-2 rounded-md border border-input bg-background px-3 py-2 text-[15px] transition-colors hover:bg-muted cursor-pointer touch-manipulation active:opacity-90",
+                option.primary ? "text-foreground" : "text-muted-foreground",
+                busy && busy !== option.action.id && "opacity-60",
+              )}
+            >
+              {busy === option.action.id ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Icon className="h-3.5 w-3.5 pointer-events-none" />
+              )}
+              {option.label}
+            </PressButton>
+          );
+        })}
       </div>
-      {always && (
-        <PressButton
-          onPress={() => respond(always)}
-          disabled={!!busy}
-          className="min-h-9 w-full rounded-lg text-xs text-muted-foreground underline-offset-2 cursor-pointer touch-manipulation"
-        >
-          Valider et ne plus demander pour ce type d'action
-        </PressButton>
-      )}
     </section>
   );
 }
