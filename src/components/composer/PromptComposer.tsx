@@ -45,7 +45,13 @@ import {
   LoaderCircle,
   AudioLines,
   Split,
+  FileArchive,
+  FileSpreadsheet,
+  FileCode,
+  File as FileIcon,
 } from "lucide-react";
+import { MAX_UPLOAD_BYTES, defaultPromptForFiles, fileKind, formatFileSize, isVisionImage } from "../../lib/composer-files";
+import type { UploadedFileAttachment } from "../../lib/paseo/types";
 import { ContextUsagePill } from "../layout/ContextUsagePill";
 
 function containsDroppedFiles(transfer: DataTransfer | null): boolean {
@@ -116,6 +122,7 @@ export function PromptComposer({ initialValue = "", modelProvider, newSessionOpt
     setSummaryMode,
     pendingFork,
     clearPendingFork,
+    uploadFile,
   } = useWorkspace();
 
   const isDebugRunning =
@@ -143,6 +150,15 @@ export function PromptComposer({ initialValue = "", modelProvider, newSessionOpt
   const [mentionFilter, setMentionFilter] = useState<string | null>(null);
   const [isModeMenuOpen, setIsModeMenuOpen] = useState(false);
   const [pendingImages, setPendingImages] = useState<ImageAttachment[]>([]);
+  // Fichiers quelconques (zip, csv, pdf…) : envoyés au démon dès qu'ils sont déposés, joints au message à l'envoi.
+  const [pendingFiles, setPendingFiles] = useState<Array<{
+    key: string;
+    name: string;
+    size: number;
+    status: "uploading" | "ready" | "error";
+    attachment?: UploadedFileAttachment;
+    error?: string;
+  }>>([]);
   const [imageError, setImageError] = useState<string | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [draftModel, setDraftModel] = useState(newSessionOptions?.model || "");
@@ -206,9 +222,28 @@ export function PromptComposer({ initialValue = "", modelProvider, newSessionOpt
     }
   }, [prompt]);
 
-  const handleAddFiles = useCallback(async (files: File[]) => {
+  const handleAddFiles = useCallback(async (allFiles: File[]) => {
     setImageError(null);
-    if (files.length === 0) return;
+    if (allFiles.length === 0) return;
+
+    // Tout ce qui n'est pas une image « vision » part comme fichier (comme Paseo).
+    const files = allFiles.filter((file) => isVisionImage(file));
+    const others = allFiles.filter((file) => !isVisionImage(file));
+    for (const file of others) {
+      if (file.size > MAX_UPLOAD_BYTES) {
+        setImageError(`${file.name} dépasse ${formatFileSize(MAX_UPLOAD_BYTES)}.`);
+        continue;
+      }
+      const key = `${file.name}:${file.size}:${crypto.randomUUID()}`;
+      setPendingFiles((prev) => [...prev, { key, name: file.name, size: file.size, status: "uploading" }]);
+      uploadFile(file, newSessionOptions ? newSessionOptions.hostId || "local" : undefined)
+        .then((attachment) => setPendingFiles((prev) => prev.map((entry) => entry.key === key ? { ...entry, status: "ready", attachment } : entry)))
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          setPendingFiles((prev) => prev.map((entry) => entry.key === key ? { ...entry, status: "error", error: message } : entry));
+        });
+    }
+    if (others.length > 0) textareaRef.current?.focus();
 
     const newAttachments: ImageAttachment[] = [];
     for (const file of files) {
@@ -231,7 +266,7 @@ export function PromptComposer({ initialValue = "", modelProvider, newSessionOpt
         textareaRef.current.focus();
       }
     }
-  }, []);
+  }, [uploadFile, newSessionOptions]);
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -247,13 +282,11 @@ export function PromptComposer({ initialValue = "", modelProvider, newSessionOpt
     setIsDraggingOver(false);
     if (!event.dataTransfer) return;
 
-    const imageFiles = getDroppedFiles(event.dataTransfer).filter((file) =>
-      file.type.startsWith("image/") || /\.(png|jpe?g|gif|webp|svg|heic|avif)$/i.test(file.name),
-    );
-    if (imageFiles.length > 0) {
-      void handleAddFiles(imageFiles);
+    const droppedFiles = getDroppedFiles(event.dataTransfer);
+    if (droppedFiles.length > 0) {
+      void handleAddFiles(droppedFiles);
     } else {
-      setImageError("Aucune image reconnue dans les fichiers déposés.");
+      setImageError("Aucun fichier reconnu dans ce dépôt (un dossier ne peut pas être joint).");
     }
   }, [handleAddFiles]);
 
@@ -313,26 +346,37 @@ export function PromptComposer({ initialValue = "", modelProvider, newSessionOpt
     };
   }, [handleDroppedFiles]);
 
-  const hasContent = Boolean(prompt.trim() || pendingImages.length > 0);
+  const readyFiles = pendingFiles.filter((entry) => entry.status === "ready" && entry.attachment);
+  const isUploading = pendingFiles.some((entry) => entry.status === "uploading");
+  const hasContent = Boolean(prompt.trim() || pendingImages.length > 0 || readyFiles.length > 0) && !isUploading;
   const isSteeringActive = effectiveIsTurnRunning && hasContent;
 
   const creatingSessionRef = useRef(false);
   const handleSend = async (activeTurnBehavior?: ActiveTurnBehavior) => {
     const trimmed = prompt.trim();
-    if (creatingSessionRef.current || (!trimmed && pendingImages.length === 0)) return;
+    if (isUploading) {
+      setImageError("Envoi des fichiers en cours… attends qu’ils soient prêts.");
+      return;
+    }
+    const filesToSend = pendingFiles.filter((entry) => entry.status === "ready" && entry.attachment);
+    if (creatingSessionRef.current || (!trimmed && pendingImages.length === 0 && filesToSend.length === 0)) return;
     if (newSessionOptions) creatingSessionRef.current = true;
 
     const imagesToSend = pendingImages.length > 0 ? [...pendingImages] : undefined;
-    const textToSend = trimmed || (imagesToSend?.length ? "Décris cette image" : "");
+    const textToSend = trimmed
+      || (filesToSend.length ? defaultPromptForFiles(filesToSend.map((entry) => entry.name)) : "")
+      || (imagesToSend?.length ? "Décris cette image" : "");
 
     setPrompt("");
     setPendingImages([]);
+    setPendingFiles((prev) => prev.filter((entry) => entry.status !== "ready"));
     setImageError(null);
     setSlashFilter(null);
     setMentionFilter(null);
 
     try {
       await sendMessage(textToSend, undefined, imagesToSend, {
+        files: filesToSend.length ? filesToSend.map((entry) => entry.attachment!) : undefined,
         activeTurnBehavior: effectiveIsTurnRunning ? (activeTurnBehavior || "steer") : undefined,
         newSession: newSessionOptions ? { ...newSessionOptions, model: draftModel || newSessionOptions.model, reasoning: draftReasoning || newSessionOptions.reasoning } : undefined,
       });
@@ -341,6 +385,7 @@ export function PromptComposer({ initialValue = "", modelProvider, newSessionOpt
       // Le message n'est jamais perdu : il revient dans le champ, avec la raison de l'échec.
       setPrompt((current) => current || trimmed);
       if (imagesToSend) setPendingImages((current) => current.length ? current : imagesToSend);
+      if (filesToSend.length) setPendingFiles((current) => [...filesToSend, ...current.filter((entry) => !filesToSend.includes(entry))]);
       setImageError(err instanceof Error ? err.message : "Le message n’a pas pu être envoyé.");
     } finally {
       creatingSessionRef.current = false;
@@ -626,10 +671,10 @@ export function PromptComposer({ initialValue = "", modelProvider, newSessionOpt
             </div>
             <div>
               <div className="text-sm font-semibold text-foreground">
-                Dépose des images pour les joindre
+                Dépose des fichiers pour les joindre
               </div>
               <div className="text-xs text-muted-foreground mt-1">
-                PNG, JPEG, WebP ou GIF, jusqu’à 20 Mo
+                Images (jusqu’à 20 Mo), zip, csv, pdf… (jusqu’à 100 Mo)
               </div>
             </div>
           </div>
@@ -778,6 +823,45 @@ export function PromptComposer({ initialValue = "", modelProvider, newSessionOpt
           </div>
         )}
 
+        {/* Fichiers joints (zip, csv, pdf…) : pastilles avec l'état de l'envoi au démon */}
+        {pendingFiles.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 px-2 pb-1">
+            {pendingFiles.map((entry) => {
+              const kind = fileKind(entry.name);
+              const Icon = kind === "archive" ? FileArchive : kind === "table" ? FileSpreadsheet : kind === "code" ? FileCode : kind === "document" ? FileText : FileIcon;
+              return (
+                <div
+                  key={entry.key}
+                  title={entry.error || entry.attachment?.path || entry.name}
+                  className={`flex max-w-64 items-center gap-2 rounded-lg border px-2 py-1.5 text-foreground ${entry.status === "error" ? "border-destructive/40 bg-destructive/10" : "border-border bg-card"}`}
+                >
+                  {entry.status === "uploading" ? (
+                    <LoaderCircle className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+                  ) : entry.status === "error" ? (
+                    <AlertCircle className="h-4 w-4 shrink-0 text-destructive" />
+                  ) : (
+                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[11px] font-medium">{entry.name}</div>
+                    <div className={`text-[10px] ${entry.status === "error" ? "text-destructive" : "text-muted-foreground"}`}>
+                      {entry.status === "uploading" ? "Envoi…" : entry.status === "error" ? "Échec de l’envoi" : formatFileSize(entry.size)}
+                    </div>
+                  </div>
+                  <PressButton
+                    type="button"
+                    onPress={() => setPendingFiles((prev) => prev.filter((item) => item.key !== entry.key))}
+                    className="rounded-md p-1 hover:bg-muted/60 hover:text-muted-foreground"
+                    aria-label={`Retirer ${entry.name}`}
+                  >
+                    <X className="h-3 w-3" />
+                  </PressButton>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {/* Text Input Area */}
         <textarea
           ref={textareaRef}
@@ -802,7 +886,6 @@ export function PromptComposer({ initialValue = "", modelProvider, newSessionOpt
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
               multiple
               className="hidden"
               onChange={handleFileInputChange}
@@ -813,10 +896,10 @@ export function PromptComposer({ initialValue = "", modelProvider, newSessionOpt
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted/60 hover:text-foreground transition-colors touch-manipulation"
               title={
                 isVisionCapable
-                  ? "Joindre une image (modèle avec vision)"
-                  : "Joindre une image"
+                  ? "Joindre des fichiers ou images (modèle avec vision)"
+                  : "Joindre des fichiers (zip, csv, pdf, images…)"
               }
-              aria-label="Joindre une image"
+              aria-label="Joindre des fichiers"
             >
               <Plus className="w-5 h-5 text-muted-foreground" />
             </PressButton>

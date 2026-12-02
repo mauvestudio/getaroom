@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { usePaseo } from "./PaseoContext";
 import type {
+  UploadedFileAttachment,
   ProjectItem,
   WorkspaceItem,
   AgentSnapshot,
@@ -49,7 +50,7 @@ import {
 import { chooseDefaultWorkspace, resolveWorkspaceTarget } from "../lib/workspace-target";
 import { resolveWorkspacePath } from "../lib/resolve-workspace-path";
 import { appendReasoningTimelineItem } from "../lib/paseo/timeline";
-import { getAgentHostId } from "../lib/paseo/multi-host-client";
+import { getAgentHostId, hostRoutingId } from "../lib/paseo/multi-host-client";
 import { pickMostRecentAgent } from "../lib/agent-order";
 
 export type ActiveTabKind = "agent" | "terminal" | "changes";
@@ -194,8 +195,12 @@ interface WorkspaceContextType {
       activeTurnBehavior?: ActiveTurnBehavior;
       agentId?: string;
       newSession?: NewSessionOptions;
+      /** Fichiers déjà envoyés au démon (zip, csv…), joints au message comme dans Paseo. */
+      files?: UploadedFileAttachment[];
     },
   ) => Promise<void>;
+  /** Envoie un fichier au démon de la session active, ou de l'hôte de la nouvelle session (`hostId`). */
+  uploadFile: (file: File, hostId?: string) => Promise<UploadedFileAttachment>;
   createSession: (initialPrompt?: string, targetWorkspaceId?: string, images?: ImageAttachment[], provider?: string, model?: string, hostId?: string, reasoning?: string) => Promise<AgentSnapshot | null>;
   cancelTurn: () => Promise<void>;
   queuedFollowups: QueuedFollowup[];
@@ -383,6 +388,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [isNewSessionDraft, setIsNewSessionDraft] = useState(false);
   const [pendingFork, setPendingFork] = useState<{ sourceTitle: string } | null>(null);
   const pendingForkAttachmentRef = useRef<unknown | null>(null);
+  // Fichiers à joindre à la session en cours de création ; vidé après chaque tentative.
+  const pendingUploadAttachmentsRef = useRef<UploadedFileAttachment[]>([]);
   const clearPendingFork = useCallback(() => {
     pendingForkAttachmentRef.current = null;
     setPendingFork(null);
@@ -2421,8 +2428,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       activeTurnBehavior?: ActiveTurnBehavior;
       agentId?: string;
       newSession?: NewSessionOptions;
+      files?: UploadedFileAttachment[];
     },
   ) => {
+    const files = options?.files?.length ? options.files : undefined;
+    pendingUploadAttachmentsRef.current = []; // jamais de fichiers d'un envoi précédent qui aurait échoué
+    // Noms des fichiers : affichés sous le message (pastilles), en plus des éventuelles pièces jointes texte.
+    const displayAttachments = files ? [...(attachments ?? []), ...files.map((file) => file.fileName)] : attachments;
+    if (files && (options?.newSession || !(options?.agentId || activeAgentId))) {
+      // Nouvelle session : les fichiers partent avec la création (createAgent.attachments).
+      pendingUploadAttachmentsRef.current = files;
+    }
     if (options?.newSession) {
       const created = await createSession(
         options.newSession.preamble ? `${options.newSession.preamble}\n\nDemande :\n${text}` : text,
@@ -2460,6 +2476,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         agentId: targetAgentId,
         text,
         attachments,
+        files,
         images,
         timestamp: new Date().toISOString(),
       };
@@ -2486,7 +2503,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       timestamp: new Date().toISOString(),
       messageId,
       clientMessageId: messageId,
-      attachments,
+      attachments: displayAttachments,
       images,
       activeTurnBehavior: options?.activeTurnBehavior,
     };
@@ -2527,7 +2544,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       await client.sendAgentMessage({
         agentId: targetAgentId,
         text,
-        attachments,
+        attachments: files ? [...(attachments ?? []), ...files] : attachments,
         images,
         messageId,
         activeTurnBehavior: options?.activeTurnBehavior,
@@ -2560,7 +2577,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         nextItem.text,
         nextItem.attachments,
         nextItem.images,
-        { activeTurnBehavior: "followup", agentId: nextItem.agentId },
+        { activeTurnBehavior: "followup", agentId: nextItem.agentId, files: nextItem.files },
       );
     } catch (err) {
       console.error("[WorkspaceProvider] Failed to send queued followup:", err);
@@ -2687,8 +2704,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         initialPrompt,
         clientMessageId: messageId,
         images,
-        attachments: pendingForkAttachmentRef.current ? [pendingForkAttachmentRef.current] : undefined,
+        attachments: [
+          ...(pendingForkAttachmentRef.current ? [pendingForkAttachmentRef.current] : []),
+          ...pendingUploadAttachmentsRef.current,
+        ],
       });
+      pendingUploadAttachmentsRef.current = [];
 
       if (res && res.agent) {
         newSessionDraftRef.current = false;
@@ -2945,6 +2966,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     [client],
   );
 
+  const uploadFile = useCallback(
+    async (file: File, hostId?: string) => {
+      const bytes = await file.arrayBuffer();
+      // Nouvelle session (hostId fourni) : l'hôte de cette session ; sinon celui de la session active.
+      const routeId = hostId !== undefined ? hostRoutingId(hostId) : activeAgentIdRef.current;
+      return client.uploadFileForAgent(routeId, {
+        name: file.name,
+        type: file.type,
+        bytes,
+        lastModified: file.lastModified,
+      });
+    },
+    [client],
+  );
+
   const forkFromMessage = useCallback(
     async (messageId?: string) => {
       const sourceId = activeAgentIdRef.current;
@@ -3138,6 +3174,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         closeTab,
         createAgentTab,
         forkFromMessage,
+        uploadFile,
         pendingFork,
         clearPendingFork,
         createTerminalTab,

@@ -11,6 +11,7 @@ import {
 } from "@getpaseo/client/internal/daemon-client";
 import { defaultWebSocketFactory } from "@getpaseo/client/internal/daemon-client-websocket-transport";
 import type {
+  UploadedFileAttachment,
   ConnectionState,
   ServerInfoPayload,
   WorkspaceItem,
@@ -854,10 +855,26 @@ export class PaseoClient {
     return (res as any)?.attachment ?? null;
   }
 
+  /**
+   * Envoie un fichier quelconque (zip, csv, pdf…) au démon, qui le stocke sur sa machine et renvoie une pièce jointe
+   * « uploaded_file » à joindre au message (comme Paseo). `agentId` sert seulement à router vers le bon hôte.
+   */
+  public async uploadFileForAgent(_agentId: string | null, file: { name: string; type: string; bytes: ArrayBuffer; lastModified?: number }): Promise<UploadedFileAttachment> {
+    const res = await this.daemon.uploadFile({
+      fileName: file.name,
+      mimeType: file.type || "application/octet-stream",
+      bytes: file.bytes,
+      modifiedAt: file.lastModified ? new Date(file.lastModified).toISOString() : undefined,
+    });
+    const payload = res as any;
+    if (!payload?.file) throw new Error(payload?.error || `Envoi de ${file.name} refusé par le démon.`);
+    return payload.file as UploadedFileAttachment;
+  }
+
   public async sendAgentMessage(params: {
     agentId: string;
     text: string;
-    attachments?: string[];
+    attachments?: unknown[];
     images?: Array<{ data: string; mimeType: string }>;
     messageId?: string;
     activeTurnBehavior?: ActiveTurnBehavior;

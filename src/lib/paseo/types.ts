@@ -275,6 +275,16 @@ export interface AgentSlashCommand {
 
 export type ActiveTurnBehavior = "interrupt" | "steer" | "followup";
 
+/** Pièce jointe fichier renvoyée par file.upload (schéma UploadedFileAttachment du protocole Paseo). */
+export interface UploadedFileAttachment {
+  type: "uploaded_file";
+  id: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  path: string;
+}
+
 export interface QueuedFollowup {
   id: string;
   agentId: string;
@@ -282,6 +292,7 @@ export interface QueuedFollowup {
   attachments?: string[];
   images?: ImageAttachment[];
   timestamp: string;
+  files?: UploadedFileAttachment[];
 }
 
 // Timeline items

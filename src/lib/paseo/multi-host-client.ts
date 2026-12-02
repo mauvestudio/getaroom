@@ -10,7 +10,7 @@ const AGENT_ID_METHODS = new Set([
   "fetchAgentTimeline", "listProviderSubagents", "listCommands", "cancelAgent", "archiveAgent",
   "updateAgent", "setAgentModel", "setAgentThinking", "setAgentMode", "respondToPermission",
   "setAgentTimelineSubscription", "fetchProviderSubagentTimeline", "sendAgentMessage", "clearAgentAttention", "refreshAgent",
-  "buildAgentForkContext",
+  "buildAgentForkContext", "uploadFileForAgent",
 ]);
 
 function splitRemoteId(value: unknown): { hostId: string; id: string } | null {
@@ -19,6 +19,11 @@ function splitRemoteId(value: unknown): { hostId: string; id: string } | null {
   return separator > 0
     ? { hostId: value.slice(0, separator), id: value.slice(separator + REMOTE_ID_SEPARATOR.length) }
     : null;
+}
+
+/** Identifiant de routage vers un hôte sans agent existant (ex. fichier joint à une nouvelle session distante). */
+export function hostRoutingId(hostId: string): string | null {
+  return hostId && hostId !== "local" ? `${hostId}${REMOTE_ID_SEPARATOR}new-session` : null;
 }
 
 export function getAgentHostId(agentId: string): string {
