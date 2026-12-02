@@ -41,3 +41,19 @@ test("ROOM shows live ACP providers instead of unmatched generic examples", () =
   expect(agents).toHaveLength(1);
   expect(agents[0]?.name).toBe("Maintenance 360");
 });
+
+test("ROOM : seuls les agents Hermes deviennent des robots (Claude, Codex, Mistral Vibe restent dans Dev)", () => {
+  const cli = (id: string, label: string): PaseoProviderInfo => ({ id, label, enabled: true, status: "available", models: [] });
+  const agents = mergeRoomProviders(
+    [provider, cli("claude", "Claude"), cli("codex", "Codex"), cli("mistral-vibe", "Mistral Vibe"), cli("nouveau-cli", "Nouveau CLI"), { ...cli("hermes-webmaster", "Webmaster"), hostId: "unraid" }],
+    {},
+    [profile],
+  );
+  expect(agents.map((agent) => agent.paseo.provider).sort()).toEqual(["hermes-maintenance", "hermes-webmaster"]);
+});
+
+test("ROOM : un fournisseur non Hermes lié explicitement à un profil Room reste un robot", () => {
+  const custom: PaseoProviderInfo = { id: "mon-agent", label: "Mon agent", enabled: true, status: "available", models: [] };
+  const bound: AgentConfig = { ...profile, id: "perso", paseo: { provider: "mon-agent" } };
+  expect(mergeRoomProviders([custom], {}, [bound]).map((agent) => agent.paseo.provider)).toEqual(["mon-agent"]);
+});

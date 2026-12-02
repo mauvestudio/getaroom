@@ -55,9 +55,23 @@ export const toPublic = (a: AgentConfig): PublicAgent => ({
 });
 
 const normalizeProviderKey = (value: string) => value.toLocaleLowerCase().replace(/[^a-z0-9]/g, "");
-const RESERVED_PROJECT_PROVIDERS = new Set([
-  "claude", "codex", "copilot", "opencode", "pi", "omp", "ohmypi", "antigravity", "muse", "musecode",
-]);
+
+/** Agent Hermes : identifiant ou libellé « hermes… » (ex. hermes-maintenance, hermes-webmaster). */
+export function isHermesProvider(provider: Pick<PaseoProviderInfo, "id" | "label">): boolean {
+  return [provider.id, provider.label || ""].some((value) => normalizeProviderKey(value).startsWith("hermes"));
+}
+
+/** Fournisseur qui devient un robot de la Room : Hermes, ou lié explicitement à un profil / une personnalisation Room. */
+export function isRoomProvider(
+  provider: Pick<PaseoProviderInfo, "id" | "label">,
+  profiles: AgentConfig[],
+  customizations: Record<string, RoomAgentCustomization>,
+): boolean {
+  if (isHermesProvider(provider)) return true;
+  const id = provider.id.trim();
+  return profiles.some((profile) => profile.paseo.provider === id)
+    || Object.values(customizations).some((custom) => custom.providerId === id);
+}
 
 function makePublicAgent(
   providerId: string | undefined,
@@ -107,13 +121,9 @@ export function mergeRoomProviders(
   const activeAgents = providers.flatMap((provider) => {
     const id = provider.id.trim();
     if (!id || seen.has(normalizeProviderKey(id)) || !provider.enabled || ["disabled", "unavailable", "inactive", "error"].includes(provider.status.toLocaleLowerCase())) return [];
-    const providerKey = normalizeProviderKey(id);
-    const providerKind = normalizeProviderKey(provider.kind || "");
-    const labelKey = normalizeProviderKey(provider.label || "");
-    const isReservedRuntime = [providerKey, labelKey].some((key) =>
-      [...RESERVED_PROJECT_PROVIDERS].some((reserved) => key === reserved || key.startsWith(reserved)),
-    );
-    if (isReservedRuntime && !/(acp|custom|agent)/.test(providerKind)) return [];
+    // Les robots de la Room sont les agents Hermes (et les fournisseurs explicitement liés à un profil Room).
+    // Les agents de code détectés par Paseo (Claude, Codex, Mistral Vibe… et tout futur CLI) restent dans Dev.
+    if (!isRoomProvider(provider, profiles, customizations)) return [];
     seen.add(id.toLocaleLowerCase());
     const matchKeys = new Set([id, provider.label, ...provider.models.map((model) => model.name)].map(normalizeProviderKey));
     const preferenceFor = (candidate: AgentConfig) => customizations[candidate.id] || customizations[candidate.paseo.provider || ""];

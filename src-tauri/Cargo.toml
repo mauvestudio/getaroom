@@ -1,6 +1,6 @@
 [package]
 name = "getaroom"
-version = "0.1.24"
+version = "0.1.25"
 description = "Get a Room — interface native pour Paseo"
 authors = ["Mauve"]
 edition = "2021"
