@@ -1,11 +1,26 @@
+import { useMemo } from "react";
 import { Bot, Code2, LayoutGrid } from "lucide-react";
 import { useMode } from "../../context/ModeContext";
+import { useRoom } from "../../context/RoomContext";
+import { useWorkspace } from "../../context/WorkspaceContext";
+import { SESSION_VISUAL_LABEL, modeActivity } from "../../lib/session-visual";
+import { SessionStatusIcon } from "../ui/SessionStatusIcon";
 import { PressButton } from "../ui/button";
 import { cn } from "../../lib/utils";
 
 export function ModeSwitch({ onNavigate }: { onNavigate?: () => void }) {
   const { mode, setMode } = useMode();
   const isRoomMode = mode === "room" || mode === "the-room";
+  const { agents: roomAgents, sessionsOf } = useRoom();
+  const { allAgents, pendingPermissions } = useWorkspace();
+  // Activité de chaque espace (comme devant une session ou un projet) : roue en cours, ambre à valider, vert terminé.
+  const activity = useMemo(() => {
+    const roomSessionIds = new Set(roomAgents.flatMap(sessionsOf).map((session) => session.id));
+    const pendingIds = new Set(pendingPermissions.map((permission) => permission.agentId));
+    return modeActivity(allAgents, roomSessionIds, pendingIds);
+  }, [roomAgents, sessionsOf, allAgents, pendingPermissions]);
+  const withActivity = (label: string, state: keyof typeof SESSION_VISUAL_LABEL) =>
+    state === "idle" ? label : `${label} · ${SESSION_VISUAL_LABEL[state]}`;
 
   const chooseMode = (nextMode: "openspace" | "studio" | "room") => {
     setMode(nextMode);
@@ -43,10 +58,11 @@ export function ModeSwitch({ onNavigate }: { onNavigate?: () => void }) {
               ? "border-sidebar-studio-edge/70 bg-sidebar-studio-active text-foreground shadow-xs ring-1 ring-sidebar-studio-edge/25"
               : "border-border/70 bg-background/35 text-muted-foreground hover:border-border hover:bg-background/70 hover:text-foreground",
           )}
-          title="Dev"
+          title={withActivity("Dev", activity.dev)}
         >
           <Code2 className="h-3.5 w-3.5 shrink-0 pointer-events-none text-sidebar-studio-edge" />
           <span>Dev</span>
+          <SessionStatusIcon state={activity.dev} />
         </PressButton>
 
         <PressButton
@@ -60,10 +76,11 @@ export function ModeSwitch({ onNavigate }: { onNavigate?: () => void }) {
               ? "border-sidebar-room-edge/80 bg-sidebar-room-active text-foreground shadow-xs ring-1 ring-sidebar-room-edge/35"
               : "border-border/70 bg-background/35 text-muted-foreground hover:border-border hover:bg-background/70 hover:text-foreground",
           )}
-          title="Room"
+          title={withActivity("Room", activity.room)}
         >
           <Bot className="h-3.5 w-3.5 shrink-0 pointer-events-none text-sidebar-room-edge" />
           <span>Room</span>
+          <SessionStatusIcon state={activity.room} />
         </PressButton>
       </div>
     </nav>

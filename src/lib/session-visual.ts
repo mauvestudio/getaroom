@@ -32,3 +32,20 @@ export const SESSION_VISUAL_LABEL: Record<SessionVisual, string> = {
   failed: "Erreur",
   idle: "",
 };
+
+/**
+ * Activité par espace, pour les boutons Dev / Room : les sessions des robots Room comptent pour Room,
+ * toutes les autres pour Dev. Chaque espace prend l'état le plus important de ses sessions.
+ */
+export function modeActivity(
+  sessions: ReadonlyArray<SessionVisualInput & { id: string }>,
+  roomSessionIds: ReadonlySet<string>,
+  pendingSessionIds: ReadonlySet<string>,
+): { dev: SessionVisual; room: SessionVisual } {
+  const dev: SessionVisual[] = [];
+  const room: SessionVisual[] = [];
+  for (const session of sessions) {
+    (roomSessionIds.has(session.id) ? room : dev).push(sessionVisual(session, pendingSessionIds.has(session.id)));
+  }
+  return { dev: aggregateVisual(dev), room: aggregateVisual(room) };
+}

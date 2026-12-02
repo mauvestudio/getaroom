@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { aggregateVisual, sessionVisual } from "./session-visual";
+import { aggregateVisual, modeActivity, sessionVisual } from "./session-visual";
 
 describe("sessionVisual (comme Paseo)", () => {
   test("roue quand ça réfléchit, vert quand c'est fini", () => {
@@ -19,5 +19,29 @@ describe("sessionVisual (comme Paseo)", () => {
     expect(aggregateVisual(["idle", "finished", "running"])).toBe("running");
     expect(aggregateVisual(["idle", "finished"])).toBe("finished");
     expect(aggregateVisual([])).toBe("idle");
+  });
+});
+
+describe("activité des boutons Dev / Room", () => {
+  test("un robot Room qui travaille allume Room, pas Dev", () => {
+    const activity = modeActivity(
+      [{ id: "hermes-1", status: "running" }, { id: "claude-1", status: "idle" }],
+      new Set(["hermes-1"]),
+      new Set(),
+    );
+    expect(activity).toEqual({ dev: "idle", room: "running" });
+  });
+  test("chaque espace prend son état le plus important", () => {
+    const activity = modeActivity(
+      [
+        { id: "hermes-1", status: "running" },
+        { id: "hermes-2", status: "idle" },
+        { id: "claude-1", status: "idle", requiresAttention: true, attentionReason: "finished" },
+        { id: "codex-1", status: "running" },
+      ],
+      new Set(["hermes-1", "hermes-2"]),
+      new Set(["hermes-2"]),
+    );
+    expect(activity).toEqual({ dev: "running", room: "permission" });
   });
 });
