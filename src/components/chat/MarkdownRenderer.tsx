@@ -8,6 +8,7 @@ import { clsx } from "clsx";
 import { PressButton } from "../ui/button";
 import { LocalFileImage } from "./LocalFileImage";
 import { localFilePath } from "../../lib/local-file-url";
+import { resolveCodeLanguage } from "../../lib/code-languages";
 import { homeFromCwd, parseFileReference, resolveFilePath } from "../../lib/file-links";
 import { isWebUrl, openExternalUrl, openLocalPath } from "../../lib/open-external";
 import { useFileLinkCwd } from "./FileLinkContext";
@@ -23,6 +24,11 @@ import "prismjs/components/prism-python";
 import "prismjs/components/prism-markdown";
 import "prismjs/components/prism-diff";
 import "prismjs/components/prism-sql";
+// PHP (avec HTML mélangé : markup-templating) et .htaccess, pour les projets WordPress / LAMP.
+import "prismjs/components/prism-markup-templating";
+import "prismjs/components/prism-php";
+import "prismjs/components/prism-php-extras";
+import "prismjs/components/prism-apacheconf";
 import "prismjs/components/prism-rust";
 import "prismjs/components/prism-go";
 
@@ -134,7 +140,7 @@ export function CodeBlock({ code, language, compact }: CodeBlockProps) {
   };
 
   const highlightedHtml = useMemo(() => {
-    const lang = (language || "").toLowerCase().trim();
+    const lang = resolveCodeLanguage(language);
     if (lang && Prism.languages[lang]) {
       try {
         return Prism.highlight(code, Prism.languages[lang], lang);

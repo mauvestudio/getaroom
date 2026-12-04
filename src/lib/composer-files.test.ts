@@ -27,3 +27,10 @@ describe("pièces jointes du composer", () => {
     expect(defaultPromptForFiles(["a.csv", "b.zip"])).toBe("Voici les fichiers joints : a.csv, b.zip");
   });
 });
+
+test("PHP et SQL joints sont des fichiers de code", () => {
+  expect(fileKind("functions.php")).toBe("code");
+  expect(fileKind("template.phtml")).toBe("code");
+  expect(fileKind("dump.sql")).toBe("code");
+  expect(isVisionImage({ name: "dump.sql", type: "application/sql" })).toBe(false);
+});

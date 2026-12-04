@@ -274,13 +274,15 @@
 }
 .token.atrule,
 .token.attr-value,
-.token.keyword {
+.token.keyword,
+.token.delimiter {
   color: #2563eb; /* blue-600 */
   font-weight: 500;
 }
 .dark .token.atrule,
 .dark .token.attr-value,
-.dark .token.keyword {
+.dark .token.keyword,
+.dark .token.delimiter {
   color: #60a5fa; /* blue-400 */
 }
 .token.function,

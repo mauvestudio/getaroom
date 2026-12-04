@@ -24,7 +24,7 @@ export function fileKind(name: string): FileKind {
   if (["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar"].includes(ext)) return "archive";
   if (["csv", "tsv", "xls", "xlsx", "ods", "numbers", "parquet"].includes(ext)) return "table";
   if (["pdf", "doc", "docx", "txt", "md", "rtf", "pages", "odt", "pptx", "key"].includes(ext)) return "document";
-  if (["json", "yaml", "yml", "xml", "js", "ts", "tsx", "py", "rb", "go", "rs", "sql", "html", "css", "sh", "log"].includes(ext)) return "code";
+  if (["json", "yaml", "yml", "xml", "js", "ts", "tsx", "py", "rb", "go", "rs", "sql", "php", "phtml", "inc", "html", "css", "sh", "log"].includes(ext)) return "code";
   return "other";
 }
 
