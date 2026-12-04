@@ -17,7 +17,7 @@ import {
   parseStoredCollapseState,
   toggleCollapseRecord,
 } from "./sidebar-collapse-utils";
-import { describeSessionAi } from "../../lib/session-ai";
+import { SessionRow, formatElapsed } from "./SessionRow";
 import { ProjectIcon } from "./ProjectIcon";
 import {
   Folder,
@@ -94,19 +94,6 @@ interface SidebarProps {
   onOpenSearch?: () => void;
 }
 
-function formatElapsed(timestamp?: string | number): string {
-  if (!timestamp) return "";
-  const timeMs = typeof timestamp === "string" ? new Date(timestamp).getTime() : timestamp;
-  if (isNaN(timeMs)) return "";
-  const diffSec = Math.max(0, Math.floor((Date.now() - timeMs) / 1000));
-  if (diffSec < 60) return `${diffSec}s`;
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m`;
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `${diffHours}h`;
-  const diffDays = Math.floor(diffHours / 24);
-  return `${diffDays}d`;
-}
 
 function BranchCombobox({
   value,
@@ -993,6 +980,8 @@ export function Sidebar({ onCloseMobile, isMobile, onOpenSettings, onOpenSearch 
     createSession,
     updateWorkspaceTitle,
     pendingPermissions,
+    updateAgentTitle,
+    archiveAgentSession,
   } = useWorkspace();
   // État façon Paseo de chaque session : roue (en cours), vert (terminé), ambre (validation), rouge (erreur).
   const pendingAgentIds = useMemo(() => new Set(pendingPermissions.map((entry) => entry.agentId)), [pendingPermissions]);
@@ -1002,67 +991,6 @@ export function Sidebar({ onCloseMobile, isMobile, onOpenSettings, onOpenSearch 
   // Sous-agents : agent délégué par un autre agent, et parent qui en a en cours.
   const runningDelegates = useMemo(() => countRunningDelegates(allAgents), [allAgents]);
 
-  const renderSessionTitle = (session: AgentSnapshot, branch?: string) => {
-    const isDelegated = getParentAgentId(session) !== null;
-    const childCount = runningDelegates.get(session.id) ?? 0;
-    const hostId = session.hostId;
-    const remoteHost = hostId && hostId !== LOCAL_HOST_ID
-      ? hosts.find((host) => host.id === hostId)?.name || "distant"
-      : undefined;
-    const serverLabel = remoteHost ? `Serveur : ${remoteHost}` : undefined;
-
-    const titleLine = (
-      <div className="flex min-w-0 items-center gap-2 text-sm font-normal">
-        <SessionStatusIcon
-          state={visualOf(session)}
-          className="h-4 w-4 [&>span]:size-1.5"
-          idle={
-            <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">
-              <span className="size-1.5 rounded-full bg-[var(--foreground-extra-muted)]" />
-            </span>
-          }
-        />
-        {isDelegated && (
-          <span role="img" aria-label="Sous-agent" title="Sous-agent" className="shrink-0 text-muted-foreground">
-            <Bot aria-hidden="true" className="size-3 pointer-events-none" />
-          </span>
-        )}
-        <span className="truncate">{session.title || "Session sans titre"}</span>
-        {childCount > 0 && (
-          <span
-            role="img"
-            aria-label={`${childCount} sous-agent${childCount > 1 ? "s" : ""} en cours`}
-            title={`${childCount} sous-agent${childCount > 1 ? "s" : ""} en cours`}
-            className="flex shrink-0 items-center gap-0.5 text-muted-foreground"
-          >
-            <Network aria-hidden="true" className="size-3 pointer-events-none" />
-            {childCount > 1 && <span className="font-mono text-[9px]">{childCount}</span>}
-          </span>
-        )}
-        {serverLabel && (
-          <span role="img" aria-label={serverLabel} title={serverLabel} className="shrink-0 text-muted-foreground">
-            <Server aria-hidden="true" className="size-3 pointer-events-none" />
-          </span>
-        )}
-      </div>
-    );
-    if (!branch) return titleLine;
-    const ai = describeSessionAi(session.provider, session.model);
-    // Comme Paseo : titre, puis branche sous le titre (alignée sur le texte, après l'indicateur de statut).
-    return (
-      <div className="flex min-w-0 flex-col gap-0.5">
-        {titleLine}
-        <div className="flex min-w-0 items-center gap-1 pl-6 text-xs text-muted-foreground">
-          <GitBranch aria-hidden="true" className="size-3 shrink-0 pointer-events-none" />
-          <span className="max-w-[45%] shrink-0 truncate">{branch}</span>
-          {ai.label && (
-            // Quelle IA pour cette session (fournisseur · modèle) ; le modèle exact en infobulle.
-            <span className="min-w-0 truncate" title={ai.title}>· {ai.label}</span>
-          )}
-        </div>
-      </div>
-    );
-  };
 
   const { mode, setMode } = useMode();
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -1338,6 +1266,24 @@ export function Sidebar({ onCloseMobile, isMobile, onOpenSettings, onOpenSearch 
       onCloseMobile();
     }
   };
+
+  // Actions stables pour les lignes de session mémoïsées (elles ne se redessinent que si leur session change).
+  const sessionActionsRef = useRef({ handleSelectSession, updateAgentTitle, archiveAgentSession, client });
+  sessionActionsRef.current = { handleSelectSession, updateAgentTitle, archiveAgentSession, client };
+  const sessionRowActions = useMemo(() => ({
+    onSelect: (sessionId: string, workspaceId: string) => sessionActionsRef.current.handleSelectSession(sessionId, workspaceId),
+    onRename: (sessionId: string, title: string) => sessionActionsRef.current.updateAgentTitle(sessionId, title),
+    onArchive: (sessionId: string) => sessionActionsRef.current.archiveAgentSession(sessionId),
+    onMarkRead: (sessionId: string) => { void sessionActionsRef.current.client.clearAgentAttention(sessionId).catch(() => {}); },
+  }), []);
+  // Rafraîchit « 3m / 2h » des lignes une fois par minute, sans les redessiner à chaque jeton.
+  const [minuteTick, setMinuteTick] = useState(() => Math.floor(Date.now() / 60_000));
+  useEffect(() => {
+    const timer = setInterval(() => setMinuteTick(Math.floor(Date.now() / 60_000)), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  const hostNameOf = (hostId?: string) =>
+    hostId && hostId !== LOCAL_HOST_ID ? hosts.find((host) => host.id === hostId)?.name || "distant" : undefined;
 
   const handleSelectProject = (project: ProjectItem, directWorkspace?: WorkspaceItem) => {
     setMode("studio");
@@ -1620,27 +1566,21 @@ export function Sidebar({ onCloseMobile, isMobile, onOpenSettings, onOpenSearch 
                           new Date(y.session.updatedAt || y.session.createdAt || 0).getTime() -
                           new Date(x.session.updatedAt || x.session.createdAt || 0).getTime(),
                       )
-                      .map(({ session, branch, workspaceId }) => {
-                        const isActive = session.id === activeAgentId;
-                        const elapsed = formatElapsed(session.updatedAt || session.createdAt);
-                        return (
-                          <div key={session.id}>
-                            <PressTarget
-                              onPress={() => handleSelectSession(session.id, workspaceId)}
-                              className={`flex min-h-[3.25rem] items-center justify-between gap-2 rounded-lg pl-4 pr-3 py-1.5 text-sm text-foreground cursor-pointer transition-colors touch-manipulation ${
-                                isActive ? "bg-muted/70" : "hover:bg-muted/40"
-                              }`}
-                            >
-                              {renderSessionTitle(session, branch)}
-                              {elapsed && (
-                                <span className="ml-1 shrink-0 self-start pt-0.5 text-xs leading-5 text-[var(--foreground-extra-muted)]">
-                                  {elapsed}
-                                </span>
-                              )}
-                            </PressTarget>
-                          </div>
-                        );
-                      })}
+                      .map(({ session, branch, workspaceId }) => (
+                        <SessionRow
+                          key={session.id}
+                          session={session}
+                          branch={branch}
+                          workspaceId={workspaceId}
+                          isActive={session.id === activeAgentId}
+                          visual={visualOf(session)}
+                          isDelegated={getParentAgentId(session) !== null}
+                          childCount={runningDelegates.get(session.id) ?? 0}
+                          remoteHostName={hostNameOf(session.hostId)}
+                          minuteTick={minuteTick}
+                          {...sessionRowActions}
+                        />
+                      ))}
 
                     {/* Worktrees sans session : une ligne (branche) pour rester accessibles, renommables au survol */}
                     {worktrees
