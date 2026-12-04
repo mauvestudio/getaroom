@@ -5,8 +5,11 @@ export const OUTLINE_RAIL_WIDTH = 36;
 export const OUTLINE_RAIL_LEFT = 8;
 /** Décalage de la conversation quand la barre est visible, pour ne pas la chevaucher. */
 export const OUTLINE_GUTTER_INSET = OUTLINE_RAIL_LEFT + OUTLINE_RAIL_WIDTH;
-/** En dessous de cette largeur de panneau, Paseo masque la barre. */
-export const OUTLINE_MIN_PANEL_WIDTH = 918;
+/**
+ * En dessous de cette largeur de panneau, la barre est masquée. Paseo utilise 918 px pour sa propre colonne ;
+ * dans getaroom (sidebar + panneau de droite), la conversation fait souvent ~800 px : seuil abaissé à 600 px.
+ */
+export const OUTLINE_MIN_PANEL_WIDTH = 600;
 /** Rayon de l'effet loupe (en nombre de traits). */
 export const OUTLINE_MAGNIFY_RADIUS = 3;
 /** Délai avant d'activer le survol (évite les aperçus quand la souris ne fait que passer). */

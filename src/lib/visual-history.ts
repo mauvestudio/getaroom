@@ -2,7 +2,8 @@
 // supérieure et la timeline sans passer par un contexte React.
 import { useCallback, useSyncExternalStore } from "react";
 
-const KEY = "getaroom-visual-history";
+// Nouvelle clé (v2) : activé par défaut comme le « Chat outline » de Paseo, même si l'ancienne préférence était coupée.
+const KEY = "getaroom-chat-outline";
 const EVENT = "getaroom:visual-history";
 
 const read = () => {
