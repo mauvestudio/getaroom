@@ -1,15 +1,63 @@
 name: macOS release
 
+# Publie une release à chaque nouvelle version : tout push sur main dont la version (package.json) n'a pas
+# encore de tag vX.Y.Z crée le tag et la release (DMG). Un tag vX.Y.Z poussé à la main marche toujours,
+# et « Run workflow » relance une publication manuelle.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      publish: ${{ steps.resolve.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Resolve version and tag
+        id: resolve
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version=$(jq -r .version package.json)
+          tag="v$version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # Les 3 manifestes doivent porter la même version.
+          tauri=$(jq -r .version src-tauri/tauri.conf.json)
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+          if [[ "$tauri" != "$version" || "$cargo" != "$version" ]]; then
+            echo "::error::Versions différentes : package.json=$version, tauri.conf.json=$tauri, Cargo.toml=$cargo"
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "La release $tag existe déjà : rien à publier."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nouvelle version $tag : publication."
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
   dmg:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
     runs-on: macos-latest
+    env:
+      RELEASE_TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -25,8 +73,13 @@ jobs:
       - name: Package signed app in DMG
         run: |
           rm -f src-tauri/target/release/bundle/dmg/*.dmg
-          ./scripts/make-dmg.sh src-tauri/target/release/bundle/macos/getaroom.app "src-tauri/target/release/bundle/dmg/getaroom-${GITHUB_REF_NAME}.dmg"
+          ./scripts/make-dmg.sh src-tauri/target/release/bundle/macos/getaroom.app "src-tauri/target/release/bundle/dmg/getaroom-${RELEASE_TAG}.dmg"
       - name: Publish DMG
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: getaroom ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
+          make_latest: true
           files: src-tauri/target/release/bundle/dmg/*.dmg
