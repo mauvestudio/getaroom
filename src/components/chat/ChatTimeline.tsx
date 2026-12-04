@@ -3,6 +3,8 @@ import { useWorkspace } from "../../context/WorkspaceContext";
 import { ScrollArea } from "../ui/scroll-area";
 import { TimelineMinimap } from "./TimelineMinimap";
 import { useVisualHistory } from "../../lib/visual-history";
+import { OUTLINE_MIN_PANEL_WIDTH } from "../../lib/chat-outline";
+import { cn } from "../../lib/utils";
 import { PressButton } from "../ui/button";
 import { UserCard } from "./UserCard";
 import { AssistantMessage, type AssistantTurnFooter } from "./AssistantMessage";
@@ -351,21 +353,35 @@ export function ChatTimeline({ onSelectPrompt }: { onSelectPrompt?: (prompt: str
     ...(gitStatus?.isGitRepo ? [{ label: "Relire les derniers changements Git", icon: <FileCode className="w-3.5 h-3.5" />, prompt: "Inspecte l'état git, les derniers commits et résume les modifications en cours." }] : []),
   ];
 
+  // Chat outline (Paseo) : seulement si le panneau est assez large, et la conversation se décale pour lui laisser la place.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [panelWide, setPanelWide] = useState(true);
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel || typeof ResizeObserver === "undefined") return;
+    const update = (width: number) => { if (width > 0) setPanelWide(width >= OUTLINE_MIN_PANEL_WIDTH); };
+    update(panel.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => update(entries[entries.length - 1]?.contentRect.width ?? 0));
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, []);
+  const showOutline = visualHistory && panelWide;
+
   // Chemins cités par l'agent : cliquables seulement pour une session de ce Mac (son cwd y existe).
   const fileLinkCwd = activeAgentId && getAgentHostId(activeAgentId) === "local" ? activeAgent?.cwd || activeWorkspace?.path || null : null;
 
   return (
     <FileLinkContext.Provider value={{ cwd: fileLinkCwd }}>
-    <div className="relative flex-1 min-h-0 overflow-hidden flex flex-col">
+    <div ref={panelRef} className="relative flex-1 min-h-0 overflow-hidden flex flex-col">
       {/* Scrollable Container with Shadcn ScrollArea */}
-      {visualHistory && <TimelineMinimap viewportRef={scrollRef} contentRef={contentRef} revision={`${activeAgentId}:${timeline.length}:${summaryMode}`} onJump={() => { isPinnedToBottomRef.current = false; }} />}
+      {showOutline && <TimelineMinimap viewportRef={scrollRef} contentRef={contentRef} revision={`${activeAgentId}:${timeline.length}:${summaryMode}`} onJump={() => { isPinnedToBottomRef.current = false; }} />}
       <ScrollArea
         type="auto"
         hideScrollbar
         viewportRef={scrollRef}
         onScroll={handleScroll}
         className="flex-1 min-h-0 w-full"
-        viewportClassName="px-4 sm:px-6 md:px-10 py-6 sm:py-10"
+        viewportClassName={cn("px-4 sm:px-6 md:px-10 py-6 sm:py-10", showOutline && "md:pl-[84px]")}
       >
         <div ref={contentRef} className="space-y-5 max-w-3xl w-full mx-auto min-w-0">
           {isTimelineLoading && timeline.length === 0 ? (

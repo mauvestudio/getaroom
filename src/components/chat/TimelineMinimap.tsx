@@ -1,9 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { cn } from "../../lib/utils";
+import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import {
+  OUTLINE_HOVER_DELAY_MS,
+  OUTLINE_RAIL_LEFT,
+  OUTLINE_RAIL_WIDTH,
+  promptTickMagnification,
+  promptTickSize,
+  resolveActivePrompt,
+} from "../../lib/chat-outline";
 
 interface Anchor { top: number; text: string }
 
-const MAX_TICKS = 48;
 /** Repère de lecture : le message actif est le dernier dont le haut a passé ce point de la fenêtre. */
 const READING_LINE = 0.35;
 
@@ -18,16 +24,24 @@ interface Props {
   onJump?: () => void;
 }
 
+const prefersReducedMotion = () =>
+  typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
 /**
- * Historique visuel : un trait par message envoyé, le message en cours de lecture en surbrillance,
- * aperçu au survol et saut direct au clic. Remplace la barre de défilement.
+ * Historique visuel — le « Chat outline » de Paseo (ChatOutlineRail) : une barre verticale à gauche (8 px du bord,
+ * 36 px de large, 10 %–90 % de la hauteur), un trait par message envoyé (ils se resserrent quand il y en a beaucoup),
+ * le message en cours de lecture plus long, effet loupe façon Dock au survol, aperçu du message, saut au clic.
  */
-export function TimelineMinimap({ viewportRef, contentRef, revision, onJump }: Props) {
+export const TimelineMinimap = memo(function TimelineMinimap({ viewportRef, contentRef, revision, onJump }: Props) {
   const [anchors, setAnchors] = useState<Anchor[]>([]);
   const [active, setActive] = useState(0);
   const [hovered, setHovered] = useState<number | null>(null);
+  const [focused, setFocused] = useState<number | null>(null);
   const anchorsRef = useRef<Anchor[]>([]);
   const frame = useRef<number | null>(null);
+  const hoverTimer = useRef<number | null>(null);
+  const hoverArmed = useRef(false);
+  const reducedMotion = prefersReducedMotion();
 
   const measure = useCallback(() => {
     const viewport = viewportRef.current;
@@ -45,10 +59,8 @@ export function TimelineMinimap({ viewportRef, contentRef, revision, onJump }: P
   const updateActive = useCallback(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
-    const line = viewport.scrollTop + viewport.clientHeight * READING_LINE;
     const list = anchorsRef.current;
-    let index = 0;
-    for (let i = 0; i < list.length; i += 1) if (list[i]!.top <= line) index = i;
+    let index = resolveActivePrompt(list.map((anchor) => anchor.top), viewport.scrollTop + viewport.clientHeight * READING_LINE);
     // En bas de la conversation, le dernier message est toujours le message actif.
     if (viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 4) index = Math.max(0, list.length - 1);
     setActive(index);
@@ -75,10 +87,28 @@ export function TimelineMinimap({ viewportRef, contentRef, revision, onJump }: P
     };
   }, [viewportRef, contentRef, measure, updateActive, revision]);
 
+  useEffect(() => () => { if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current); }, []);
+
+  // Intention de survol (Paseo) : 150 ms avant le premier aperçu, puis suivi immédiat tant que la souris reste sur la barre.
+  const pointAt = (index: number) => {
+    if (hoverArmed.current) { setHovered(index); return; }
+    if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = window.setTimeout(() => {
+      hoverTimer.current = null;
+      hoverArmed.current = true;
+      setHovered(index);
+    }, OUTLINE_HOVER_DELAY_MS);
+  };
+  const leave = () => {
+    if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+    hoverArmed.current = false;
+    setHovered(null);
+  };
+
   if (anchors.length === 0) return null;
 
-  const start = anchors.length > MAX_TICKS ? Math.max(0, Math.min(anchors.length - MAX_TICKS, active - Math.floor(MAX_TICKS / 2))) : 0;
-  const visible = anchors.slice(start, start + MAX_TICKS);
+  const attention = hovered ?? focused;
 
   const jump = (index: number) => {
     const viewport = viewportRef.current;
@@ -91,45 +121,54 @@ export function TimelineMinimap({ viewportRef, contentRef, revision, onJump }: P
   return (
     <nav
       aria-label="Historique visuel de la conversation"
-      className="pointer-events-none absolute left-2 top-1/2 z-20 hidden -translate-y-1/2 md:block"
-      onMouseLeave={() => setHovered(null)}
+      role="tablist"
+      onPointerLeave={leave}
+      className="absolute bottom-[10%] top-[10%] z-20 hidden flex-col items-center justify-center md:flex"
+      style={{ left: OUTLINE_RAIL_LEFT, width: OUTLINE_RAIL_WIDTH }}
     >
-      <ol className="pointer-events-auto flex flex-col items-start gap-[3px]">
-        {visible.map((anchor, offset) => {
-          const index = start + offset;
-          const isActive = index === active;
-          const width = 8 + Math.min(8, Math.round(anchor.text.length / 40));
-          return (
-            <li key={index} className="relative flex items-center">
-              <button
-                type="button"
-                onClick={() => jump(index)}
-                onMouseEnter={() => setHovered(index)}
-                onFocus={() => setHovered(index)}
-                onBlur={() => setHovered(null)}
-                aria-label={`Aller au message ${index + 1}`}
-                aria-current={isActive ? "true" : undefined}
-                className="flex h-[9px] w-6 cursor-pointer items-center rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      {anchors.map((anchor, index) => {
+        const isActive = index === active;
+        const hasAttention = index === attention;
+        const magnification = reducedMotion || attention === null ? 0 : promptTickMagnification(index - attention);
+        const size = promptTickSize(isActive, magnification);
+        return (
+          <div
+            key={index}
+            className="relative flex shrink basis-2 items-center justify-center"
+            style={{ width: OUTLINE_RAIL_WIDTH }}
+            onPointerEnter={() => pointAt(index)}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              aria-label={`${index + 1} sur ${anchors.length} : ${anchor.text}`}
+              onClick={() => { jump(index); setFocused(null); }}
+              onFocus={() => setFocused(index)}
+              onBlur={() => setFocused((current) => (current === index ? null : current))}
+              className="flex h-full w-full cursor-pointer items-center justify-start rounded-md pl-1 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <span
+                className="block rounded-full ease-out [transition-duration:140ms] [transition-property:width,height,background-color]"
+                style={{
+                  width: size.width,
+                  height: size.height,
+                  backgroundColor: hasAttention ? "var(--foreground)" : isActive ? "var(--foreground-extra-muted)" : "var(--input)",
+                }}
+              />
+            </button>
+            {hasAttention && anchor.text && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 z-30 flex h-12 w-[260px] -translate-y-1/2 items-center rounded-lg border border-border bg-muted px-3 shadow-md"
+                style={{ left: OUTLINE_RAIL_WIDTH + 4 }}
               >
-                <span
-                  className={cn(
-                    "block rounded-full transition-all duration-150",
-                    isActive
-                      ? "h-[6px] w-[18px] bg-foreground ring-1 ring-emerald-400/90 shadow-[0_0_8px_rgba(52,211,153,.45)]"
-                      : hovered === index ? "h-[2px] bg-foreground/80" : "h-[2px] bg-muted-foreground/40",
-                  )}
-                  style={isActive ? undefined : { width }}
-                />
-              </button>
-              {hovered === index && anchor.text && (
-                <div role="tooltip" className="pointer-events-none absolute left-7 top-1/2 z-30 w-max max-w-[260px] -translate-y-1/2 rounded-lg border border-border/60 bg-popover/95 px-2.5 py-1.5 text-[11px] leading-snug text-popover-foreground shadow-xl backdrop-blur-md">
-                  <span className="line-clamp-2 break-words">{anchor.text}</span>
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ol>
+                <span className="line-clamp-2 text-[13px] leading-snug text-foreground">{anchor.text}</span>
+              </div>
+            )}
+          </div>
+        );
+      })}
     </nav>
   );
-}
+});
