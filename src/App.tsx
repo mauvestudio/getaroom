@@ -22,7 +22,7 @@ import { OpenSpaceHome } from "./components/openspace/OpenSpaceHome";
 import { TheRoomStandalone } from "./components/room/TheRoomStandalone";
 import { FileDiff, Files, Terminal } from "lucide-react";
 import { PressButton } from "./components/ui/button";
-import { Onboarding } from "./components/layout/Onboarding";
+import { GettingStartedGuide } from "./components/layout/GettingStartedGuide";
 import { ProjectProfileSync } from "./components/layout/ProjectProfileSync";
 import { ApprovalNotifier, GlobalShortcuts } from "./components/layout/GlobalShortcuts";
 import { AttentionClearer } from "./components/layout/AttentionClearer";
@@ -316,7 +316,7 @@ export function App() {
               <SessionViewProvider>
                 <TooltipProvider delayDuration={150}>
                   <WorkspaceMain />
-                  <Onboarding />
+                  <GettingStartedGuide />
                   <ProjectProfileSync />
                   <GlobalShortcuts />
                   <ApprovalNotifier />

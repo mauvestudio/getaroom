@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Activity, BarChart3, CalendarDays, Clock3, Coins, Gauge, Layers3, MessageSquareText, RefreshCw, Timer, X } from "lucide-react";
 import { useRoom } from "../../context/RoomContext";
 import { useWorkspace } from "../../context/WorkspaceContext";
-import { projectGroup } from "../../lib/project-groups";
+import { categoryForPath, useProjectCategories } from "../../lib/project-categories";
 import { calculateUsageMetrics, filterUsageSessions, formatDuration, previousUsageRange, type UsageSession, type UsageUniverse } from "../../lib/stats/usage-stats";
 import { cn } from "../../lib/utils";
 import { PressButton } from "../ui/button";
@@ -27,6 +27,7 @@ function dateLabel(date: Date) {
 export function StatsModal({ initialTargetId, onClose }: { initialTargetId?: string; onClose: () => void }) {
   const { agents: roomAgents, sessionsOf } = useRoom();
   const { allAgents, workspaces, projects, refreshAgents, refreshWorkspaces } = useWorkspace();
+  const { config: categoryConfig } = useProjectCategories();
   const [targetId, setTargetId] = useState(initialTargetId || "all");
   const [universe, setUniverse] = useState<"all" | UsageUniverse>("all");
   const defaultTo = new Date();
@@ -60,9 +61,9 @@ export function StatsModal({ initialTargetId, onClose }: { initialTargetId?: str
       if (roomSessionIds.has(session.id)) continue;
       const workspace = workspaces.find((item) => item.id === session.workspaceId);
       const project = workspace?.projectId ? projects.find((item) => item.id === workspace.projectId) : undefined;
-      const group = projectGroup(workspace?.path || project?.rootPath || session.cwd);
-      const targetKey = project?.id || group;
-      const targetName = project?.name || (group === "mauve" ? "Mauve" : group === "perso" ? "Perso" : "Autres projets");
+      const category = categoryForPath(categoryConfig, project?.rootPath || workspace?.path || session.cwd);
+      const targetKey = project?.id || category?.id || "autres";
+      const targetName = project?.name || category?.name || "Autres projets";
       targetEntries.set(targetKey, { id: targetKey, name: targetName, universe: "studio" });
       entries.push({
         id: session.id, universe: "studio", targetId: targetKey, targetName,
@@ -74,7 +75,7 @@ export function StatsModal({ initialTargetId, onClose }: { initialTargetId?: str
       });
     }
     return { sessions: entries, targets: [...targetEntries.values()].sort((a, b) => a.name.localeCompare(b.name, "fr")) };
-  }, [roomAgents, sessionsOf, allAgents, workspaces, projects, refreshKey]);
+  }, [roomAgents, sessionsOf, allAgents, workspaces, projects, refreshKey, categoryConfig]);
 
   const range = useMemo(() => ({ from: parseDate(fromValue), to: parseDate(toValue) }), [fromValue, toValue]);
   const scopedSessions = useMemo(() => filterUsageSessions(sessions, range, { targetId: targetId === "all" ? undefined : targetId, universe }), [sessions, range, targetId, universe]);

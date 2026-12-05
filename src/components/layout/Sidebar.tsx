@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useRef } from "react";
+import React, { useCallback, useMemo, useState, useEffect, useRef } from "react";
 import { SessionStatusIcon } from "../ui/SessionStatusIcon";
 import { SessionHistoryPanel } from "./SessionHistoryPanel";
 import { aggregateVisual, sessionVisual } from "../../lib/session-visual";
@@ -75,12 +75,10 @@ import { useMode } from "../../context/ModeContext";
 import { openProjectWindow } from "../../lib/useWindowDragRegion";
 import { RoomAgentList } from "../room/RoomAgentList";
 import { ModeSwitch } from "../room/ModeSwitch";
-import {
-  GROUP_LABEL,
-    projectGroup,
-  sortByGroup,
-  type GroupFilter,
-} from "../../lib/project-groups";
+import { categoryForPath, seedFromLegacyFolders, useProjectCategories, writeCategoryConfig } from "../../lib/project-categories";
+import { CategoryTabs, ProjectCategoryPicker } from "./ProjectCategories";
+import { onOpenRegisterProject, openGuide } from "../../lib/app-events";
+import { openExternalUrl } from "../../lib/open-external";
 import { checkForUpdate, readStoredUpdateCheck, storeUpdateCheck, formatCheckTime, type UpdateCheckResult } from "../../lib/updater";
 import pkg from "../../../package.json" with { type: "json" };
 import { ProviderUsageGauge } from "./ProviderUsageGauge";
@@ -713,6 +711,7 @@ function ProjectActionsMenu({ project }: { project: ProjectItem }) {
               <Trash2 className={cn("w-3.5 h-3.5 pointer-events-none", confirmRemove ? "text-destructive" : "text-muted-foreground")} />
               <span className="truncate">{confirmRemove ? "Confirmer le retrait" : "Retirer le projet"}</span>
             </PressButton>
+            <ProjectCategoryPicker rootPath={project.rootPath} onDone={() => setOpen(false)} />
           </div>
         </PopoverContent>
       </Popover>
@@ -864,7 +863,7 @@ function HelpMenuPopover() {
 
   const openLink = (url: string) => {
     setOpen(false);
-    window.open(url, "_blank", "noopener,noreferrer");
+    void openExternalUrl(url);
   };
 
   const shortcut = (label: string, keys: string) => (
@@ -889,6 +888,14 @@ function HelpMenuPopover() {
       </PopoverTrigger>
       <PopoverContent side="top" align="start" sideOffset={6} className="w-64 p-1.5">
         <div className="space-y-0.5">
+          <PressButton
+            type="button"
+            onPress={() => { setOpen(false); openGuide(); }}
+            className={PROJECT_MENU_ITEM}
+          >
+            <Sparkles className="h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
+            <span className="truncate">Guide de démarrage</span>
+          </PressButton>
           <PressButton
             type="button"
             onPress={() => openLink("https://github.com/mauvestudio/getaroom")}
@@ -994,18 +1001,22 @@ export function Sidebar({ onCloseMobile, isMobile, onOpenSettings, onOpenSearch 
 
   const { mode, setMode } = useMode();
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [groupFilter, setGroupFilterState] = useState<GroupFilter>(() => {
-    try {
-      const v = localStorage.getItem("mauve-group-filter");
-      return v === "mauve" || v === "perso" ? v : "all";
-    } catch {
-      return "all";
-    }
+  // Catégories de projets de l'utilisateur (aucune par défaut) ; filtre mémorisé.
+  const { config: categoryConfig, stored: categoriesStored } = useProjectCategories();
+  const [categoryFilter, setCategoryFilterState] = useState<string>(() => {
+    try { return localStorage.getItem("getaroom-category-filter") || "all"; } catch { return "all"; }
   });
-  const setGroupFilter = (v: GroupFilter) => {
-    setGroupFilterState(v);
-    try { localStorage.setItem("mauve-group-filter", v); } catch {}
-  };
+  const setCategoryFilter = useCallback((value: string) => {
+    setCategoryFilterState(value);
+    try { localStorage.setItem("getaroom-category-filter", value); } catch {}
+  }, []);
+
+  // Migration unique : l'ancien classement Mauve / Perso (d'après les dossiers …/Dev/Mauve, …/Dev/Perso) devient des
+  // catégories modifiables — seulement si des projets y sont rangés ; sinon, aucune catégorie.
+  useEffect(() => {
+    if (categoriesStored || projects.length === 0) return;
+    writeCategoryConfig(seedFromLegacyFolders(projects.map((project) => project.rootPath || "")));
+  }, [categoriesStored, projects]);
 
   const [editingWorkspaceId, setEditingWorkspaceId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
@@ -1026,6 +1037,8 @@ export function Sidebar({ onCloseMobile, isMobile, onOpenSettings, onOpenSearch 
 
   const [targetWorktreeProject, setTargetWorktreeProject] = useState<ProjectItem | null>(null);
   const [isRegisterProjectOpen, setIsRegisterProjectOpen] = useState(false);
+  // Le guide de démarrage (et l'aide) peut ouvrir l'ajout de projet.
+  useEffect(() => onOpenRegisterProject(() => setIsRegisterProjectOpen(true)), []);
 
   const [projectOrder, setProjectOrder] = useState<string[]>(() => {
     if (typeof window !== "undefined") {
@@ -1136,10 +1149,10 @@ export function Sidebar({ onCloseMobile, isMobile, onOpenSettings, onOpenSearch 
 
   const projectTree = useMemo(
     () =>
-      groupFilter === "all"
+      categoryFilter === "all"
         ? fullTree
-        : fullTree.filter((i) => projectGroup(i.project.rootPath) === groupFilter),
-    [fullTree, groupFilter],
+        : fullTree.filter((i) => categoryForPath(categoryConfig, i.project.rootPath)?.id === categoryFilter),
+    [fullTree, categoryFilter, categoryConfig],
   );
 
   const handleDragStart = (e: React.DragEvent, projectKey: string) => {
@@ -1412,25 +1425,8 @@ export function Sidebar({ onCloseMobile, isMobile, onOpenSettings, onOpenSearch 
         </div>
       )}
 
-      {/* Filtre d'univers (Studio Dev) */}
-      {!historyOpen && mode === "studio" && (
-        <div className="flex gap-1 px-3 py-2 border-b border-border/40 shrink-0" role="tablist" aria-label="Univers">
-          {(["all", "mauve", "perso"] as GroupFilter[]).map((g) => (
-            <PressButton
-              key={g}
-              role="tab"
-              aria-selected={groupFilter === g}
-              onPress={() => setGroupFilter(g)}
-              className={cn(
-                "px-2.5 min-h-8 rounded-full text-[11px] font-medium cursor-pointer transition-colors touch-manipulation",
-                groupFilter === g ? "bg-foreground/10 text-foreground" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {g === "all" ? "Tous" : GROUP_LABEL[g]}
-            </PressButton>
-          ))}
-        </div>
-      )}
+      {/* Catégories de projets (Studio Dev) : créées par l'utilisateur, aucune par défaut */}
+      {!historyOpen && mode === "studio" && <CategoryTabs filter={categoryFilter} onFilterChange={setCategoryFilter} />}
 
       {/* Tree list with Shadcn ScrollArea */}
       {!historyOpen && mode === "studio" && (
@@ -1439,9 +1435,6 @@ export function Sidebar({ onCloseMobile, isMobile, onOpenSettings, onOpenSearch 
         <div className="space-y-2.5">
           {projectTree.map(({ project, directWorkspace, directWorkspaceIds, directSessions, worktrees }, index) => {
             const projectKey = getProjectKey(project);
-            const group = projectGroup(project.rootPath);
-            // Tri par activité : les univers se mélangent, plus d'intertitres (les filtres Mauve / Perso restent).
-            const startsGroup = false as boolean;
             const isProjectSelected = mode === "studio" && (activeWorkspaceId === project.id || directWorkspaceIds.includes(activeWorkspaceId ?? "") || worktrees.some((wt) => wt.workspaceId === activeWorkspaceId) || directSessions.some((session) => session.id === activeAgentId) || worktrees.some((wt) => wt.sessions.some((session) => session.id === activeAgentId)));
             const isBeingDragged = draggedProjectKey === projectKey;
             const isDropTargetAbove = dropTarget?.key === projectKey && dropTarget.position === "above";
@@ -1458,11 +1451,6 @@ export function Sidebar({ onCloseMobile, isMobile, onOpenSettings, onOpenSearch 
 
             return (
               <React.Fragment key={projectKey}>
-                {startsGroup && (
-                  <div className="px-2 pt-3 pb-1 text-xs text-muted-foreground">
-                    {GROUP_LABEL[group]}
-                  </div>
-                )}
               <div
                 className={cn(
                   "space-y-0.5 relative transition-opacity",

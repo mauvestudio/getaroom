@@ -19,7 +19,7 @@ import { checkForUpdate, formatCheckTime, readStoredUpdateCheck, storeUpdateChec
 import { useI18n } from "../../i18n/I18nContext";
 import { APPROVAL_NOTIFICATIONS_KEY, approvalNotificationsEnabled } from "./GlobalShortcuts";
 
-interface SettingsModalProps { isOpen: boolean; onClose: () => void; }
+interface SettingsModalProps { isOpen: boolean; onClose: () => void; /** Section à afficher à l'ouverture (ex. depuis le guide). */ initialSection?: Section; }
 type Section = "hosts" | "models" | "agents" | "security" | "interface";
 import pkg from "../../../package.json" with { type: "json" };
 
@@ -179,9 +179,10 @@ function InterfacePanel() {
   </div>;
 }
 
-export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
+export function SettingsModal({ isOpen, onClose, initialSection }: SettingsModalProps) {
   const { t } = useI18n();
-  const [section, setSection] = useState<Section>("hosts");
+  const [section, setSection] = useState<Section>(initialSection || "hosts");
+  useEffect(() => { if (isOpen && initialSection) setSection(initialSection); }, [isOpen, initialSection]);
   const content = useMemo(() => {
     switch (section) {
       case "hosts": return <HostsSettingsPanel />;

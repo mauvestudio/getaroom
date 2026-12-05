@@ -18,7 +18,7 @@ import {
 import { useRoom } from "../../context/RoomContext";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { useMode } from "../../context/ModeContext";
-import { projectGroup } from "../../lib/project-groups";
+import { categoryForPath, useProjectCategories } from "../../lib/project-categories";
 import { roomProviderLabel } from "../../lib/room-provider-label";
 import { type LiveStatus } from "../../lib/room-status";
 import { timeAgo } from "../../lib/time";
@@ -42,7 +42,8 @@ interface OpenSpaceItem {
   subTitle: string;
   avatarUrl?: string;
   accentColor: string;
-  universe: "room" | "mauve" | "perso";
+  /** « room » (robot) ou « studio » (projet) ; le libellé et la couleur viennent de la catégorie du projet. */
+  universe: "room" | "studio";
   universeLabel: string;
   identityLabel?: string;
   identityProviderId?: string;
@@ -109,11 +110,15 @@ const COLUMNS: Array<{
   },
 ];
 
+/** Couleur d'un projet sans catégorie. */
+const DEFAULT_PROJECT_COLOR = "#6366F1";
+
 export function OpenSpaceHome() {
   const { agents: roomAgents, statusOf, sessionsOf, openAgent } = useRoom();
   const { allAgents: studioAgents, workspaces, projects, models, setActiveAgentId, setActiveWorkspaceId } = useWorkspace();
   const { getClientForHost, getHostState } = usePaseo();
   const { setMode } = useMode();
+  const { config: categoryConfig } = useProjectCategories();
 
   const [scope, setScope] = useState<ScopeFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -191,10 +196,10 @@ export function OpenSpaceHome() {
       if (s.hostId && s.hostId !== "local") continue;
       const ws = workspaces.find((w) => w.id === s.workspaceId);
       const p = ws?.projectId ? projects.find((proj) => proj.id === ws.projectId) : undefined;
-      const rootPath = ws?.path || p?.rootPath;
-      const group = projectGroup(rootPath);
-      const universe = group === "mauve" ? "mauve" : "perso";
-      const universeLabel = group === "mauve" ? "Mauve" : "Perso";
+      const rootPath = p?.rootPath || ws?.path;
+      const category = categoryForPath(categoryConfig, rootPath);
+      const universe = "studio" as const;
+      const universeLabel = category?.name || "Projet";
 
       const st: LiveStatus =
         (s.pendingPermissions?.length ?? 0) > 0
@@ -216,13 +221,13 @@ export function OpenSpaceHome() {
         key: `studio-${s.id}`,
         kind: "studio",
         id: s.id,
-        statsTargetId: p?.id || group,
+        statsTargetId: p?.id || category?.id || "autres",
         projectId: p?.id,
         workspaceId: s.workspaceId,
         name: s.title || s.name || "Session sans titre",
         subTitle: p?.name || ws?.name || "Projet local",
         avatarUrl: undefined,
-        accentColor: universe === "mauve" ? "#D97706" : "#6366F1",
+        accentColor: category?.color || DEFAULT_PROJECT_COLOR,
         universe,
         universeLabel,
         model: s.model || undefined,
@@ -244,7 +249,7 @@ export function OpenSpaceHome() {
     }
 
     return list;
-  }, [roomAgents, studioAgents, statusOf, sessionsOf, workspaces, projects, models, openAgent, setActiveAgentId, setActiveWorkspaceId, setMode]);
+  }, [roomAgents, studioAgents, statusOf, sessionsOf, workspaces, projects, models, openAgent, setActiveAgentId, setActiveWorkspaceId, setMode, categoryConfig]);
 
   // Filtrage par recherche
   const filteredItems = useMemo(() => {
@@ -275,14 +280,13 @@ export function OpenSpaceHome() {
     const makeCard = (id: string, name: string, rootPath: string | undefined, matches: OpenSpaceItem[], workspaceId?: string) => {
       matches.forEach((item) => used.add(item.key));
       const recent = [...matches].sort((a, b) => new Date(b.previewTime || 0).getTime() - new Date(a.previewTime || 0).getTime())[0];
-      const group = projectGroup(rootPath);
-      const universe = group === "mauve" ? "mauve" : "perso";
+      const category = categoryForPath(categoryConfig, rootPath);
       const status = recent?.status || "idle";
       cards.push({
         key: `project-${id}`, kind: "studio", id, statsTargetId: id,
         name, subTitle: recent?.name || "Aucune session récente",
-        accentColor: universe === "mauve" ? "#D97706" : "#6366F1",
-        universe, universeLabel: universe === "mauve" ? "Mauve" : "Perso",
+        accentColor: category?.color || DEFAULT_PROJECT_COLOR,
+        universe: "studio", universeLabel: category?.name || "Projet",
         model: recent?.model, status, hasSession: Boolean(recent),
         previewText: recent?.name, previewTime: recent?.previewTime,
         gitStatus: projectGitStatuses[id],
@@ -312,7 +316,7 @@ export function OpenSpaceHome() {
     cards.sort((a, b) => new Date(b.previewTime || 0).getTime() - new Date(a.previewTime || 0).getTime());
     const query = searchQuery.toLowerCase().trim();
     return query ? cards.filter((item) => [item.name, item.subTitle, item.model, item.universeLabel, item.gitStatus?.branch, item.gitStatus?.hasGithubRemote ? "github" : ""].some((value) => value?.toLowerCase().includes(query))) : cards;
-  }, [allItems, projects, workspaces, projectGitStatuses, searchQuery, setMode, setActiveWorkspaceId, setActiveAgentId]);
+  }, [allItems, projects, workspaces, projectGitStatuses, searchQuery, setMode, setActiveWorkspaceId, setActiveAgentId, categoryConfig]);
 
   const totalWorking = useMemo(
     () => allItems.filter((i) => i.status === "working" || i.status === "approval").length,
@@ -537,10 +541,14 @@ function OpenSpaceCard({ item, onStats }: { item: OpenSpaceItem; onStats: () => 
           <span
             className={cn(
               "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[8px] font-bold tracking-normal",
-              item.universe === "mauve"
-                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30"
-                  : "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30",
+              "border",
             )}
+            style={{
+              // Couleur de la catégorie du projet (ou du robot) : fond et bordure teintés, texte de la couleur.
+              color: item.accentColor,
+              backgroundColor: `color-mix(in srgb, ${item.accentColor} 15%, transparent)`,
+              borderColor: `color-mix(in srgb, ${item.accentColor} 30%, transparent)`,
+            }}
           >
             {item.universeLabel}
           </span>

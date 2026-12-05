@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { TopRail } from "./TopRail";
 import { Sidebar } from "./Sidebar";
 import { SettingsModal } from "./SettingsModal";
+import { onOpenSettings, type SettingsSection } from "../../lib/app-events";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { PressButton, PressTarget } from "../ui/button";
 import { useMode } from "../../context/ModeContext";
@@ -26,6 +27,9 @@ interface AppShellProps {
 export function AppShell({ children, drawer }: AppShellProps) {
   useGlobalWindowDrag();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
+  // Le guide de démarrage ouvre les réglages directement sur une section (ex. « Hôtes & Réseau »).
+  useEffect(() => onOpenSettings((section) => { setSettingsSection(section); setSettingsOpen(true); }), []);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [quickSearchOpen, setQuickSearchOpen] = useState(false);
   const [quickSearch, setQuickSearch] = useState("");
@@ -186,7 +190,7 @@ export function AppShell({ children, drawer }: AppShellProps) {
       </div>
 
       {/* Settings Modal */}
-      <SettingsModal isOpen={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsModal isOpen={settingsOpen} initialSection={settingsSection} onClose={() => { setSettingsOpen(false); setSettingsSection(undefined); }} />
       <Dialog open={quickSearchOpen} onOpenChange={setQuickSearchOpen}>
         <DialogContent className="max-w-lg overflow-hidden p-0">
           <DialogHeader className="border-b border-border px-4 py-3"><DialogTitle className="flex items-center gap-2 text-sm"><Search className="h-4 w-4" />Recherche rapide</DialogTitle><DialogDescription className="text-xs">Agents ROOM et workspaces locaux.</DialogDescription></DialogHeader>

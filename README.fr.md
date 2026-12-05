@@ -38,7 +38,7 @@ getaroom est un **client**. Les fournisseurs, modèles, espaces de travail, sess
 
 1. Télécharge `getaroom-v*.dmg` depuis la page [Releases](https://github.com/mauvestudio/getaroom/releases) du projet.
 2. Ouvre le DMG et glisse **getaroom.app** dans **Applications**. Le DMG contient aussi un `LISEZ-MOI.txt` (installation, premier lancement, dépannage).
-3. Lance l’app : au premier lancement, fais un clic droit sur **getaroom** dans Applications, puis **Ouvrir**. Au premier démarrage, importe les hôtes Paseo détectés ou suis l’assistant en deux étapes.
+3. Lance l’app : au premier lancement, fais un clic droit sur **getaroom** dans Applications, puis **Ouvrir**. Le **guide de démarrage** s’ouvre (voir ci-dessous).
 
 Les builds sont signés en ad-hoc tant qu’aucun certificat Developer ID n’est configuré. Si Gatekeeper bloque un build dont tu as vérifié la provenance et le code source, exécute :
 
@@ -47,6 +47,18 @@ xattr -cr /Applications/getaroom.app
 ```
 
 Au premier lancement, l’interface suit la langue du système : français sur un macOS en français, anglais autrement. Le choix peut ensuite être changé dans **Réglages → Interface & macOS → Langue**.
+
+## Premiers pas
+
+Au premier lancement, getaroom ouvre un **guide de démarrage** qui vérifie chaque étape en direct. On le rouvre à tout moment avec le bouton **?** en bas de la barre latérale → **Guide de démarrage**.
+
+1. **Installer Paseo** ([paseo.sh/download](https://paseo.sh/download)) et l’ouvrir une fois. C’est le moteur qui fait tourner les agents ; getaroom le démarre ensuite tout seul.
+2. **Brancher ses IA** : installer l’outil en ligne de commande de chaque IA (par exemple `claude` pour Claude Code, `codex` pour Codex) et s’y connecter une fois dans le Terminal avec son compte. Paseo les détecte automatiquement ; il n’y a rien à configurer dans getaroom. Voir la [liste des IA prises en charge](https://paseo.sh/docs/supported-providers/claude-code).
+3. **Ajouter un projet** : un dossier du Mac (existant, nouveau ou cloné depuis GitHub), via l’icône dossier en bas de la barre latérale.
+4. **Lancer une session** : choisir l’IA et le modèle sous la zone de saisie, écrire sa demande, puis valider les actions proposées par l’agent.
+5. *(Facultatif)* **Robots de la Room** : ajouter un hôte Paseo distant (un autre ordinateur ou un serveur) dans **Réglages → Hôtes & Réseau**.
+
+Repères : **Open Space** donne la vue d’ensemble, **Dev** les projets et leurs sessions, **Room** les robots. Les **catégories** de projets se créent avec **+ Catégorie** en haut de Dev, et un projet se range depuis son menu ⋮ ; il n’y en a aucune par défaut.
 
 ## Compiler localement
 

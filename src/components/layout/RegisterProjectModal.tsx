@@ -505,7 +505,7 @@ export function RegisterProjectModal({
                     setParentDirectory(val);
                     if (error) setError(null);
                   }}
-                  placeholder="ex. ~/Dev/Mauve"
+                  placeholder="ex. ~/Dev/mes-projets"
                   disabled={isSubmitting}
                 />
                 <p className="text-[11px] text-muted-foreground">
@@ -672,7 +672,7 @@ export function RegisterProjectModal({
                     setGithubTargetDirectory(val);
                     if (error) setError(null);
                   }}
-                  placeholder="ex. ~/Dev/Mauve"
+                  placeholder="ex. ~/Dev/mes-projets"
                   disabled={isSubmitting}
                 />
                 {previewRepoName && (
