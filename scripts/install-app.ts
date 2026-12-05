@@ -44,7 +44,7 @@ const version: string = pkg.version;
 
 if (!args.has("--no-build")) {
   step(`Build de getaroom ${version} (plusieurs minutes la première fois)`);
-  const build = await $`bun run tauri:build --bundles app`.cwd(root).env(env).nothrow();
+  const build = await $`bun run tauri:build --bundles app --config ${'{"bundle":{"createUpdaterArtifacts":false}}'}`.cwd(root).env(env).nothrow();
   if (build.exitCode !== 0) fail("Le build a échoué : rien n'a été modifié dans /Applications.");
 }
 

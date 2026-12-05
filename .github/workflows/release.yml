@@ -66,8 +66,34 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Typecheck
         run: bun run check
-      - name: Build app and DMG
-        run: bun run tauri:build
+      - name: Build app, DMG and signed update
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            bun run tauri:build
+          else
+            echo "::warning::Secret TAURI_SIGNING_PRIVATE_KEY absent : release sans mise à jour en direct (DMG seul)."
+            bun run tauri:build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+      - name: Write latest.json (mise à jour en direct)
+        run: |
+          bundle=src-tauri/target/release/bundle/macos
+          if [[ ! -f "$bundle/getaroom.app.tar.gz.sig" ]]; then
+            echo "Pas d'archive de mise à jour signée : latest.json non publié."
+            exit 0
+          fi
+          mkdir -p updater
+          cp "$bundle/getaroom.app.tar.gz" updater/getaroom.app.tar.gz
+          jq -n \
+            --arg version "${RELEASE_TAG#v}" \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg sig "$(cat "$bundle/getaroom.app.tar.gz.sig")" \
+            --arg url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/getaroom.app.tar.gz" \
+            '{version: $version, notes: "Nouvelle version de getaroom.", pub_date: $date, platforms: {"darwin-aarch64": {signature: $sig, url: $url}}}' \
+            > updater/latest.json
+          cat updater/latest.json
       - name: Sign app ad-hoc
         run: codesign --force --deep --sign - src-tauri/target/release/bundle/macos/getaroom.app
       - name: Package signed app in DMG
@@ -82,4 +108,8 @@ jobs:
           name: getaroom ${{ env.RELEASE_TAG }}
           generate_release_notes: true
           make_latest: true
-          files: src-tauri/target/release/bundle/dmg/*.dmg
+          files: |
+            src-tauri/target/release/bundle/dmg/*.dmg
+            updater/getaroom.app.tar.gz
+            updater/latest.json
+          fail_on_unmatched_files: false

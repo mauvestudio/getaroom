@@ -32,7 +32,9 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-set-focus",
     "core:webview:allow-create-webview-window",
-    "notification:default"
+    "notification:default",
+    "updater:default",
+    "process:allow-restart"
   ],
   "remote": {
     "urls": [

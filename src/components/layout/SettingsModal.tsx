@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { checkNow, installUpdate, useLiveUpdate } from "../../lib/live-update";
 import { SKIN_OPTIONS } from "../../lib/paseo-themes";
 import { Bot, Check, ChevronRight, Cpu, KeyRound, Loader2, Monitor, Moon, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Sun, Wifi } from "lucide-react";
 import { usePaseo } from "../../context/PaseoContext";
@@ -15,7 +16,7 @@ import { PressButton } from "../ui/button";
 import { HostsSettingsPanel } from "./HostsSettingsPanel";
 import { GetaroomMark } from "../ui/GetaroomMark";
 import { ProfileSettings } from "./ProfileSettings";
-import { checkForUpdate, formatCheckTime, readStoredUpdateCheck, storeUpdateCheck, type UpdateCheckResult } from "../../lib/updater";
+import { formatCheckTime } from "../../lib/updater";
 import { useI18n } from "../../i18n/I18nContext";
 import { APPROVAL_NOTIFICATIONS_KEY, approvalNotificationsEnabled } from "./GlobalShortcuts";
 
@@ -205,55 +206,47 @@ export function SettingsModal({ isOpen, onClose, initialSection }: SettingsModal
 }
 
 function UpdateSettingsRow() {
-  const [result, setResult] = useState<UpdateCheckResult | null>(() => readStoredUpdateCheck());
-  const [checking, setChecking] = useState(false);
-
-  const run = async () => {
-    setChecking(true);
-    const next = await checkForUpdate(APP_VERSION);
-    storeUpdateCheck(next);
-    setResult(next);
-    setChecking(false);
-  };
-
+  const update = useLiveUpdate();
+  const busy = update.phase === "checking" || update.phase === "downloading" || update.phase === "installing";
   return (
     <section className="mt-4 space-y-2 border-t border-border/60 pt-3">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h3 className="text-xs font-semibold text-foreground">Mise à jour</h3>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            {result?.available
-              ? <>v{result.latest} disponible · vérifié {formatCheckTime(result.checkedAt)}</>
-              : result?.error
-                ? <>Dernière vérification : {result.error}</>
-                : result
-                  ? <>À jour · vérifié {formatCheckTime(result.checkedAt)}</>
-                  : "Aucune vérification effectuée pour le moment."}
+            {update.phase === "available"
+              ? <>v{update.version} disponible{update.live ? " : installation en un clic" : ""}</>
+              : update.phase === "downloading" || update.phase === "installing"
+                ? "Installation en cours…"
+                : update.phase === "error"
+                  ? <>Dernière vérification : {update.error}</>
+                  : update.phase === "upToDate" && update.checkedAt
+                    ? <>À jour · vérifié {formatCheckTime(update.checkedAt)}</>
+                    : "getaroom vérifie au lancement, puis toutes les 6 heures."}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {result?.available && result.url && (
+          {update.phase === "available" && (
             <PressButton
-              onPress={() => window.open(result.url!, "_blank", "noopener,noreferrer")}
-              className="flex min-h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-[11px] text-foreground hover:bg-muted cursor-pointer touch-manipulation"
+              onPress={() => void installUpdate()}
+              className="flex min-h-8 items-center gap-1.5 rounded-lg bg-primary px-2.5 text-[11px] font-semibold text-primary-foreground hover:bg-primary/90 cursor-pointer touch-manipulation"
             >
-              <Plus className="h-3 w-3" />
-              Ouvrir la release
+              <RefreshCw className="h-3 w-3" />
+              {update.live ? "Mettre à jour" : "Télécharger"}
             </PressButton>
           )}
           <PressButton
-            onPress={() => void run()}
-            disabled={checking}
+            onPress={() => void checkNow()}
+            disabled={busy}
             className="flex min-h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer touch-manipulation disabled:opacity-50"
           >
-            {checking ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+            {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
             Vérifier
           </PressButton>
         </div>
       </div>
       <p className="text-[10px] leading-relaxed text-muted-foreground">
-        Releases suivies sur <span className="font-mono">mauvestudio/getaroom</span>. Pour pousser une nouvelle
-        version sur le staging local, relance <span className="font-mono">bun run deploy</span>.
+        Mises à jour signées, publiées sur <span className="font-mono">mauvestudio/getaroom</span> : l'app refuse tout fichier dont la signature ne correspond pas.
       </p>
     </section>
   );

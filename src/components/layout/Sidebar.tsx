@@ -77,9 +77,10 @@ import { RoomAgentList } from "../room/RoomAgentList";
 import { ModeSwitch } from "../room/ModeSwitch";
 import { categoryForPath, seedFromLegacyFolders, useProjectCategories, writeCategoryConfig } from "../../lib/project-categories";
 import { CategoryTabs, ProjectCategoryPicker } from "./ProjectCategories";
+import { checkNow, installUpdate, useLiveUpdate } from "../../lib/live-update";
 import { onOpenRegisterProject, openGuide } from "../../lib/app-events";
 import { openExternalUrl } from "../../lib/open-external";
-import { checkForUpdate, readStoredUpdateCheck, storeUpdateCheck, formatCheckTime, type UpdateCheckResult } from "../../lib/updater";
+import { formatCheckTime } from "../../lib/updater";
 import pkg from "../../../package.json" with { type: "json" };
 import { ProviderUsageGauge } from "./ProviderUsageGauge";
 
@@ -930,45 +931,28 @@ function HelpMenuPopover() {
 }
 
 function UpdateCheckButton() {
-  const [result, setResult] = useState<UpdateCheckResult | null>(() => readStoredUpdateCheck());
-  const [checking, setChecking] = useState(false);
-
-  const run = async () => {
-    if (result?.available && result.url) {
-      window.open(result.url, "_blank", "noopener,noreferrer");
-      return;
-    }
-    setChecking(true);
-    const next = await checkForUpdate(pkg.version);
-    storeUpdateCheck(next);
-    setResult(next);
-    setChecking(false);
-  };
-
-  const title = result?.available
-    ? `Mise à jour v${result.latest} disponible (vérifié ${formatCheckTime(result.checkedAt)}) — cliquer pour ouvrir la release`
-    : result && !result.error
-      ? `À jour (v${pkg.version}) — revérifier les releases GitHub`
-      : result?.error
-        ? `Dernière vérification : ${result.error} — réessayer`
-        : "Vérifier les mises à jour sur GitHub";
+  // Même source que la notification de mise à jour : vérifie, ou installe en direct si une version est disponible.
+  const update = useLiveUpdate();
+  const busy = update.phase === "checking" || update.phase === "downloading" || update.phase === "installing";
+  const available = update.phase === "available";
+  const title = available
+    ? `getaroom v${update.version} disponible : cliquer pour ${update.live ? "mettre à jour" : "la télécharger"}`
+    : update.phase === "upToDate"
+      ? `À jour (v${pkg.version})${update.checkedAt ? ` · vérifié ${formatCheckTime(update.checkedAt)}` : ""} : revérifier`
+      : update.phase === "error"
+        ? `Dernière vérification : ${update.error} : réessayer`
+        : "Vérifier les mises à jour";
 
   return (
     <PressButton
       type="button"
-      onPress={() => void run()}
+      onPress={() => void (available ? installUpdate() : checkNow())}
       className={cn(SIDEBAR_FOOTER_ICON, "relative")}
       title={title}
-      aria-label="Mise à jour"
+      aria-label={available ? "Mettre à jour getaroom" : "Vérifier les mises à jour"}
     >
-      {checking ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      ) : (
-        <RefreshCw className="h-3.5 w-3.5 pointer-events-none" />
-      )}
-      {result?.available && !checking && (
-        <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-foreground" aria-hidden="true" />
-      )}
+      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5 pointer-events-none" />}
+      {available && !busy && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />}
     </PressButton>
   );
 }

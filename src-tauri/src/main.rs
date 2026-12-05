@@ -280,6 +280,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_notification::init())
+        // Mise à jour en direct (comme Paseo) : vérifie la release GitHub signée, télécharge, installe, redémarre.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![open_external_url, open_local_path])
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;

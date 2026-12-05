@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { TopRail } from "./TopRail";
 import { Sidebar } from "./Sidebar";
 import { SettingsModal } from "./SettingsModal";
+import { UpdateNotice } from "./UpdateNotice";
 import { onOpenSettings, type SettingsSection } from "../../lib/app-events";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { PressButton, PressTarget } from "../ui/button";
@@ -190,6 +191,7 @@ export function AppShell({ children, drawer }: AppShellProps) {
       </div>
 
       {/* Settings Modal */}
+      <UpdateNotice />
       <SettingsModal isOpen={settingsOpen} initialSection={settingsSection} onClose={() => { setSettingsOpen(false); setSettingsSection(undefined); }} />
       <Dialog open={quickSearchOpen} onOpenChange={setQuickSearchOpen}>
         <DialogContent className="max-w-lg overflow-hidden p-0">
