@@ -1056,11 +1056,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   // Refresh providers & models
-  const refreshProviders = useCallback(async () => {
+  const refreshProviders = useCallback(async (refresh = false) => {
     if (client.getState() !== "connected") return;
     const request = ++providerListRequestRef.current;
     try {
-      const res = await client.getProvidersSnapshot();
+      const res = await client.getProvidersSnapshot(refresh);
       if (!res || request !== providerListRequestRef.current) return;
 
       const compact = res.compactSnapshot || res.snapshot || res;
@@ -1082,7 +1082,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             const tSet =
               thinkingSetIdx >= 0 && thinkingSets[thinkingSetIdx]
                 ? thinkingSets[thinkingSetIdx].options
-                : undefined;
+                : m.thinkingOptions;
 
             const supportsVision = isModelVisionCapable({
               id: m.id,
@@ -1101,9 +1101,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               hostId: p.hostId || "local",
               providerName: m.metadata?.providerName || p.label || providerId,
               description: m.description,
-              contextWindow: m.metadata?.contextWindowMaxTokens || m.contextWindow,
+              contextWindow: m.contextWindowMaxTokens || m.metadata?.contextWindowMaxTokens || m.contextWindow,
               outputLimit: m.metadata?.limit?.output,
-              reasoningSupported: thinkingSetIdx >= 0,
+              reasoningSupported: Boolean(tSet?.length),
               supportsVision,
               metadata: m.metadata,
               thinkingSetIndex: thinkingSetIdx,
@@ -3192,7 +3192,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         respondToPermission,
 
         providers,
-        refreshProviders,
+        refreshProviders: () => refreshProviders(true),
         models,
         selectedModel,
         setSelectedModel,

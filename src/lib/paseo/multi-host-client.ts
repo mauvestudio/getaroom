@@ -227,11 +227,12 @@ export class MultiHostPaseoClient {
     return { entries: results.flat() };
   }
 
-  async getProvidersSnapshot() {
+  async getProvidersSnapshot(refresh = false) {
     const snapshots = await Promise.all(this.getEntries().map(async ({ host, client }) => {
       if (client.getState() !== "connected") return null;
-      return { host, snapshot: await client.getProvidersSnapshot().catch(() => null) };
+      return { host, snapshot: await client.getProvidersSnapshot(refresh).catch(() => null) };
     }));
+    if (!snapshots.some(item => item?.snapshot)) throw new Error("Catalogue Paseo indisponible.");
     const entries: any[] = [];
     const thinkingSets: any[] = [];
     const updatedHosts = new Set(snapshots.filter((item): item is NonNullable<typeof item> => Boolean(item?.snapshot)).map((item) => item.host.id));
@@ -240,7 +241,7 @@ export class MultiHostPaseoClient {
     }
     for (const item of snapshots) {
       if (!item?.snapshot) continue;
-      const compact = item.snapshot.compactSnapshot || item.snapshot.snapshot || item.snapshot;
+      const compact = item.snapshot.entries?.length ? item.snapshot : item.snapshot.compactSnapshot || item.snapshot.snapshot || item.snapshot;
       const hostSets = Array.isArray(compact.thinkingSets) ? compact.thinkingSets : [];
       const offset = thinkingSets.length;
       thinkingSets.push(...hostSets);

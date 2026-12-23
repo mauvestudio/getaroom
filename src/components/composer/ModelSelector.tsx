@@ -15,10 +15,6 @@ export function ModelSelector({ providerFilter, value, onSelect, quiet = false }
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
-  if (providerFilter && availableModels.length === 0 && !effectiveModel) {
-    return null;
-  }
-
   const current =
     availableModels.find((m) => m.id === effectiveModel) ||
     (effectiveModel ? availableModels.find((m) => m.id.endsWith(`/${effectiveModel}`)) : undefined) ||
@@ -31,39 +27,23 @@ export function ModelSelector({ providerFilter, value, onSelect, quiet = false }
     };
 
   const filteredModels = useMemo(() => {
-    if (!searchQuery.trim()) return availableModels;
-    const q = searchQuery.toLowerCase();
-    return availableModels.filter(
-      (m) =>
-        m.name.toLowerCase().includes(q) ||
-        m.id.toLowerCase().includes(q) ||
-        (m.providerName && m.providerName.toLowerCase().includes(q)) ||
-        (m.provider && m.provider.toLowerCase().includes(q)),
-    );
+    const normalize = (text: string) => text.toLowerCase().replace(/(\d)[-_](?=\d)/g, "$1.").replace(/[-_/]+/g, " ").trim();
+    const query = normalize(searchQuery);
+    if (!query) return availableModels;
+    const terms = query.split(/\s+/);
+    return availableModels.filter((model) => {
+      const fields = normalize([model.displayName, model.name, model.id, model.providerName,
+        model.provider, model.agentProvider].join(" "));
+      return terms.every((term) => fields.includes(term));
+    });
   }, [availableModels, searchQuery]);
 
-  const getProviderBadge = (provider: string) => {
-    const p = provider.toLowerCase();
-    if (p.includes("anthropic") || p.includes("claude")) {
-      return { label: "Anthropic", bg: "bg-orange-500/10 text-orange-600 dark:text-orange-400" };
-    }
-    if (p.includes("openai") || p.includes("gpt") || p.includes("o3")) {
-      return { label: "OpenAI", bg: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" };
-    }
-    if (p.includes("google") || p.includes("gemini")) {
-      return { label: "Google", bg: "bg-blue-500/10 text-blue-600 dark:text-blue-400" };
-    }
-    if (p.includes("deepseek")) {
-      return { label: "DeepSeek", bg: "bg-cyan-500/10 text-cyan-600 dark:text-cyan-400" };
-    }
-    if (p.includes("kimi") || p.includes("moonshot")) {
-      return { label: "Kimi", bg: "bg-pink-500/10 text-pink-600 dark:text-pink-400" };
-    }
-    return { label: provider, bg: "bg-purple-500/10 text-purple-600 dark:text-purple-400" };
-  };
+  if (providerFilter && availableModels.length === 0 && !effectiveModel) {
+    return null;
+  }
 
   return (
-    <Popover open={isOpen} onOpenChange={setIsOpen}>
+    <Popover open={isOpen} onOpenChange={(open) => { setIsOpen(open); if (!open) setSearchQuery(""); }}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -81,13 +61,13 @@ export function ModelSelector({ providerFilter, value, onSelect, quiet = false }
         side="top"
         align="start"
         sideOffset={6}
-        className="w-80 sm:w-96 p-2"
+        className="w-80 max-w-[calc(100vw-1rem)] sm:w-96 p-2"
       >
         {/* Header & Search */}
         <div className="p-1 pb-2 space-y-1.5">
           <div className="flex items-center justify-between px-1">
             <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-              Modèles disponibles ({availableModels.length})
+              Modèles disponibles (<span className="font-mono">{filteredModels.length}</span>)
             </span>
           </div>
 
@@ -117,14 +97,15 @@ export function ModelSelector({ providerFilter, value, onSelect, quiet = false }
                   model.id === effectiveModel ||
                   effectiveModel.endsWith(`/${model.id}`) ||
                   model.id.endsWith(`/${effectiveModel}`);
-                const badge = getProviderBadge(model.providerName || model.provider);
+
 
                 return (
                   <PressButton
-                    key={model.id}
+                    key={JSON.stringify([model.hostId, model.agentProvider, model.id])}
                     type="button"
                     onPress={() => {
                       (onSelect || setSelectedModel)(model.id);
+                      setSearchQuery("");
                       setIsOpen(false);
                     }}
                     className={`w-full flex items-center justify-between p-2 rounded-lg text-left cursor-pointer transition-colors ${
@@ -140,21 +121,21 @@ export function ModelSelector({ providerFilter, value, onSelect, quiet = false }
                         </span>
                         {model.reasoningSupported && (
                           <span title="Raisonnement pris en charge">
-                            <Brain className="w-3 h-3 text-blue-500 shrink-0" />
+                            <Brain className="w-3 h-3 text-muted-foreground shrink-0" />
                           </span>
                         )}
                         {model.supportsVision && (
                           <span title="Images prises en charge">
-                            <Eye className="w-3 h-3 text-emerald-500 shrink-0" />
+                            <Eye className="w-3 h-3 text-muted-foreground shrink-0" />
                           </span>
                         )}
                       </div>
 
                       <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground flex-wrap">
                         <span
-                          className={`px-1.5 py-0.2 rounded-xs font-medium uppercase font-mono ${badge.bg}`}
+                          className="px-1.5 py-0.5 rounded-full font-medium uppercase font-mono bg-muted text-foreground"
                         >
-                          {badge.label}
+                          {model.providerName || model.provider}
                         </span>
 
                         {model.contextWindow && (

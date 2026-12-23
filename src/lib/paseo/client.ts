@@ -61,6 +61,9 @@ export class PaseoClient {
   private eventListeners = new Map<string, Set<EventHandler>>();
   private terminalListeners = new Map<number, Set<(data: string) => void>>();
   private terminalIdListeners = new Map<string, Set<(data: string) => void>>();
+  private agentsStream?: ReturnType<DaemonClient["observeAgents"]>;
+  private timeline?: { key: string; handle: ReturnType<DaemonClient["observeTimeline"]> };
+  private terminalStreams = new Map<string, ReturnType<DaemonClient["observeTerminal"]>>();
   private terminalBuffers = new Map<string, string>();
   private terminalSlots = new Map<string, number>();
   private slotTerminals = new Map<number, string>();
@@ -147,15 +150,20 @@ export class PaseoClient {
       }
     });
 
+    const decoders = new Map<string, TextDecoder>();
     this.unsubscribeTerminalStream = daemon.onTerminalStreamEvent((event) => {
-      if (event.type === "output" || event.type === "restore") {
-        const text = textDecoder.decode(event.data);
-        if (event.type === "restore") {
-          this.setTerminalBuffer(event.terminalId, text);
-        } else {
-          this.appendTerminalBuffer(event.terminalId, text);
-        }
-
+      const id = event.terminalId;
+      if (event.type === "replay" && event.replay.type === "begin") {
+        decoders.delete(id);
+        this.setTerminalBuffer(id, "");
+        return;
+      }
+      const decoder = decoders.get(id) ?? new TextDecoder();
+      decoders.set(id, decoder);
+      const text = event.type === "output" ? decoder.decode(event.data, { stream: true })
+        : event.replay.type === "data" ? decoder.decode(event.replay.data, { stream: true }) : decoder.decode();
+      if (text) {
+        this.appendTerminalBuffer(id, text);
         // Notify string terminalId listeners
         const idListeners = this.terminalIdListeners.get(event.terminalId);
         if (idListeners) {
@@ -238,7 +246,7 @@ export class PaseoClient {
     if (typeof window === "undefined") return;
 
     const onVisibleOrOnline = () => {
-      if (document.visibilityState === "visible" || navigator.onLine) {
+      if (document.visibilityState === "visible") {
         void this.checkConnectionLiveness();
       }
     };
@@ -273,6 +281,17 @@ export class PaseoClient {
   }
 
   private cleanupDaemonSubscriptions() {
+    if (this.agentsStream) void this.agentsStream.release().catch(() => {});
+    this.agentsStream = undefined;
+    if (this.timeline) void this.timeline.handle.release().catch(() => {});
+    this.timeline = undefined;
+    for (const stream of this.terminalStreams.values()) void stream.release().catch(() => {});
+    this.terminalStreams.clear();
+    this.activeWs = null;
+    this.terminalSlots.clear();
+    this.slotTerminals.clear();
+    this.verifying = null;
+    this.lastVerifyAt = 0;
     if (this.unsubscribeStatus) {
       this.unsubscribeStatus();
       this.unsubscribeStatus = null;
@@ -309,24 +328,29 @@ export class PaseoClient {
     if (this.verifying) return this.verifying;
     if (!force && Date.now() - this.lastVerifyAt < PaseoClient.MIN_VERIFY_INTERVAL_MS) return Promise.resolve();
     this.lastVerifyAt = Date.now();
-    this.verifying = (async () => {
+    const daemon = this.daemon;
+    const verification = (async () => {
       try {
         if (this.state === "connected") {
           try {
-            await this.daemon.ping({ timeoutMs: 4000 });
+            await daemon.ping({ timeoutMs: 4000 });
             return;
           } catch {
             // Aucune réponse : le socket est mort ou gelé, on repart d'une connexion neuve.
           }
         }
+        // Une déconnexion ou un changement d’hôte annule la vérification en cours.
+        if (daemon !== this.daemon || !this.unsubscribeStatus) return;
         await this.connect(true);
       } catch {
         // Le reconnecteur du DaemonClient prend le relais ; l'état est publié via state_change.
-      } finally {
-        this.verifying = null;
       }
     })();
-    return this.verifying;
+    this.verifying = verification;
+    void verification.then(() => {
+      if (this.verifying === verification) this.verifying = null;
+    });
+    return verification;
   }
 
   public async measureLatency() {
@@ -370,8 +394,10 @@ export class PaseoClient {
     if (forceFresh || daemonState === "disposed" || daemonState === "disconnected") {
       this.recreateDaemon();
     }
-    await this.daemon.connect();
-    const info = this.daemon.getLastServerInfoMessage();
+    const daemon = this.daemon;
+    await daemon.connect();
+    if (daemon !== this.daemon || !this.unsubscribeStatus) throw new Error("Connexion Paseo remplacée.");
+    const info = daemon.getLastServerInfoMessage();
     if (info) {
       this.emit("server_info", info);
       return info;
@@ -418,7 +444,7 @@ export class PaseoClient {
     }
 
     if (this.activeWs && typeof this.activeWs.send === "function" && this.activeWs.readyState === 1) {
-      this.activeWs.send(bytes.buffer as ArrayBuffer);
+      this.activeWs.send(bytes);
     }
   }
 
@@ -536,6 +562,15 @@ export class PaseoClient {
     }
   }
 
+  private registerTerminal(terminalId: string, slot: number) {
+    const previousSlot = this.terminalSlots.get(terminalId);
+    if (previousSlot !== undefined) this.slotTerminals.delete(previousSlot);
+    const previousId = this.slotTerminals.get(slot);
+    if (previousId !== undefined) this.terminalSlots.delete(previousId);
+    this.terminalSlots.set(terminalId, slot);
+    this.slotTerminals.set(slot, terminalId);
+  }
+
   public async subscribeTerminalSession(
     terminalId: string,
     options: {
@@ -552,12 +587,13 @@ export class PaseoClient {
       size,
     } = options;
 
-    const isAlreadySubscribed = this.terminalSlots.has(terminalId);
-    if (isAlreadySubscribed && restore) {
-      try {
-        this.daemon.unsubscribeTerminal(terminalId);
-      } catch {}
+    const previous = this.terminalStreams.get(terminalId);
+    if (previous && (!restore || !this.terminalSlots.has(terminalId))) {
+      const current = await previous.ready;
+      if (current.error !== null) throw new Error(current.error);
+      return current.slot;
     }
+    if (previous) void previous.release().catch(() => {});
 
     const restoreOptions = restore
       ? {
@@ -567,18 +603,27 @@ export class PaseoClient {
         }
       : undefined;
 
-    const sub = await this.daemon.subscribeTerminal(terminalId, {
-      restore: restoreOptions,
+    const stream = this.daemon.observeTerminal(terminalId, () => {}, { restore: restoreOptions });
+    this.terminalStreams.set(terminalId, stream);
+    stream.subscribe({
+      update: () => {},
+      snapshot: (payload) => {
+        if (payload.error === null && this.terminalStreams.get(terminalId) === stream) {
+          this.registerTerminal(terminalId, payload.slot);
+        }
+      },
     });
-
-    if (sub.error !== null) {
-      throw new Error(sub.error || `Failed to subscribe to terminal ${terminalId}`);
+    try {
+      const sub = await stream.ready;
+      if (this.terminalStreams.get(terminalId) !== stream) throw new Error("Connexion au terminal remplacée.");
+      if (sub.error !== null) throw new Error(sub.error || "Terminal indisponible.");
+      this.registerTerminal(terminalId, sub.slot);
+      return sub.slot;
+    } catch (error) {
+      if (this.terminalStreams.get(terminalId) === stream) this.terminalStreams.delete(terminalId);
+      void stream.release().catch(() => {});
+      throw error;
     }
-
-    const slot = sub.slot;
-    this.terminalSlots.set(terminalId, slot);
-    this.slotTerminals.set(slot, terminalId);
-    return slot;
   }
 
   // API Methods
@@ -674,11 +719,18 @@ export class PaseoClient {
   ): Promise<any> {
     const opts = typeof options === "string" ? { workspaceId: options } : options;
     const scope = opts?.scope ?? "active";
-    const res = await this.daemon.fetchAgents({
-      scope: scope === "all" ? undefined : "active",
+    const query = {
+      scope: scope === "all" ? undefined : "active" as const,
       sort: opts?.sort ?? [{ key: "created_at", direction: "asc" }],
-      subscribe: scope === "active" ? { subscriptionId: "amble-agent-updates" } : undefined,
-    });
+    };
+    // Le démon attribue l’identifiant. Une seule observation par connexion suffit.
+    const stream = scope === "active" && !this.agentsStream ? this.daemon.observeAgents(query) : undefined;
+    if (stream) this.agentsStream = stream;
+    const res = stream ? await stream.ready.catch((error) => {
+      if (this.agentsStream === stream) this.agentsStream = undefined;
+      void stream.release().catch(() => {});
+      throw error;
+    }) : await this.daemon.fetchAgents(query);
     const workspaceId = opts?.workspaceId;
     if (workspaceId && res && Array.isArray(res.entries)) {
       const filtered = res.entries.filter((e) => {
@@ -957,14 +1009,29 @@ export class PaseoClient {
   }
 
   public async setAgentTimelineSubscription(agentIds: string[]): Promise<void> {
-    return this.daemon.setAgentTimelineSubscription(agentIds);
+    const key = JSON.stringify(agentIds);
+    if (this.timeline?.key !== key) {
+      if (this.timeline) void this.timeline.handle.release().catch(() => {});
+      this.timeline = agentIds.length ? { key, handle: this.daemon.observeTimeline(agentIds) } : undefined;
+    }
+    const current = this.timeline;
+    if (!current) return;
+    try {
+      await current.handle.ready;
+    } catch (error) {
+      if (this.timeline !== current) return;
+      this.timeline = undefined;
+      void current.handle.release().catch(() => {});
+      throw error;
+    }
   }
 
   public async listProviderUsage(): Promise<ProviderUsageList> {
     return (await this.daemon.listProviderUsage()) as unknown as ProviderUsageList;
   }
 
-  public async getProvidersSnapshot(): Promise<any> {
+  public async getProvidersSnapshot(refresh = false): Promise<any> {
+    if (refresh) await this.daemon.refreshProvidersSnapshot();
     return this.daemon.getProvidersSnapshot();
   }
 
@@ -980,21 +1047,15 @@ export class PaseoClient {
         let slot = this.terminalSlots.get(t.id);
         if (slot === undefined) {
           try {
-            const sub = await this.daemon.subscribeTerminal(t.id, {
-              restore: { mode: "full-snapshot", scrollbackLines: 500 },
-            });
-            if (sub.error === null) {
-              slot = sub.slot;
-              this.terminalSlots.set(t.id, slot);
-              this.slotTerminals.set(slot, t.id);
-            }
+            slot = await this.subscribeTerminalSession(t.id);
           } catch (e) {
-            console.warn(`[PaseoClient] Failed to subscribe to terminal ${t.id}:`, e);
+            console.warn(`[PaseoClient] Terminal indisponible : ${t.id}`, e);
+            continue;
           }
         }
         list.push({
           id: t.id,
-          slot: slot ?? 0,
+          slot,
           title: t.title || t.name,
           rows: 24,
           cols: 80,
@@ -1020,27 +1081,25 @@ export class PaseoClient {
       throw new Error(res.error || "Failed to create terminal");
     }
     const terminalId = res.terminal.id;
-    const sub = await this.daemon.subscribeTerminal(terminalId, {
-      restore: { mode: "full-snapshot", scrollbackLines: 500 },
-    });
-    if (sub.error !== null) {
-      throw new Error(sub.error || "Failed to subscribe to terminal");
-    }
-    const slot = sub.slot;
-    this.terminalSlots.set(terminalId, slot);
-    this.slotTerminals.set(slot, terminalId);
+    const slot = await this.subscribeTerminalSession(terminalId);
     return { terminalId, slot };
   }
 
   public async killTerminal(terminalId: string): Promise<any> {
+    const daemon = this.daemon;
+    const result = await daemon.killTerminal(terminalId);
+    if (!result.success || daemon !== this.daemon) return result;
     const slot = this.terminalSlots.get(terminalId);
     if (slot !== undefined) {
       this.terminalSlots.delete(terminalId);
       this.slotTerminals.delete(slot);
     }
+    const stream = this.terminalStreams.get(terminalId);
+    this.terminalStreams.delete(terminalId);
+    if (stream) void stream.release().catch(() => {});
     this.terminalBuffers.delete(terminalId);
     this.terminalIdListeners.delete(terminalId);
-    return this.daemon.killTerminal(terminalId);
+    return result;
   }
 
   public async renameTerminal(params: {

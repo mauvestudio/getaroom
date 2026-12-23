@@ -63,7 +63,11 @@ function compare(sort: HistorySort, a: HistorySession, b: HistorySession): numbe
 /** Fusionne des pages (la version la plus récente d'une session gagne) et applique le tri global. */
 export function mergeHistorySessions(existing: readonly HistorySession[], incoming: readonly HistorySession[], sort: HistorySort): HistorySession[] {
   const byId = new Map(existing.map((session) => [session.id, session]));
-  for (const session of incoming) byId.set(session.id, { ...byId.get(session.id), ...session });
+  for (const session of incoming) {
+    const previous = byId.get(session.id);
+    if (previous && time(previous.updatedAt) > time(session.updatedAt)) continue;
+    byId.set(session.id, { ...previous, ...session });
+  }
   return [...byId.values()].sort((a, b) => compare(sort, a, b));
 }
 
@@ -113,6 +117,7 @@ export async function fetchAgentHistoryBatch(options: {
   settled.forEach((result, index) => {
     const { host } = targets[index]!;
     if (result.status === "rejected") {
+      if (paging) nextCursors[host.id] = cursors[host.id]!;
       hostErrors.push({ hostId: host.id, hostLabel: host.name });
       return;
     }
@@ -123,7 +128,7 @@ export async function fetchAgentHistoryBatch(options: {
       if (session) sessions.push(session);
     }
     const { hasMore, nextCursor } = result.value.pageInfo ?? {};
-    if (hasMore && nextCursor) nextCursors[host.id] = nextCursor;
+    if (hasMore && nextCursor && nextCursor !== cursors[host.id]) nextCursors[host.id] = nextCursor;
   });
   if (targets.length > 0 && answered === 0) throw new Error(NO_HISTORY_HOST_ERROR);
   return { sessions: mergeHistorySessions([], sessions, sort), cursors: nextCursors, hostErrors, searchTruncated };
@@ -147,7 +152,9 @@ export function groupHistoryByDate<T extends HistorySession>(sessions: readonly 
   const groups = new Map<HistoryDateSection, T[]>();
   for (const session of sessions) {
     const section = historyDateSection(new Date(sessionActivityAt(session)), now);
-    groups.set(section, [...(groups.get(section) ?? []), session]);
+    const group = groups.get(section);
+    if (group) group.push(session);
+    else groups.set(section, [session]);
   }
   return HISTORY_DATE_SECTIONS.flatMap((section) => groups.has(section) ? [{ section, sessions: groups.get(section)! }] : []);
 }

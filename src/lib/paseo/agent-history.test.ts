@@ -99,3 +99,19 @@ describe("fusion, tri et sections", () => {
     expect(groups.map((group) => group.section)).toEqual(["today", "older"]);
   });
 });
+
+test("une page en retard ne remplace pas une mise à jour en direct", () => {
+  const latest = session("a", "2026-12-01", "récent");
+  expect(mergeHistorySessions([latest], [session("a", "2026-11-30", "ancien")], "activity")).toEqual([latest]);
+});
+
+test("une panne partielle conserve le curseur à réessayer et évite les boucles", async () => {
+  const batch = await fetchAgentHistoryBatch({
+    cursors: { local: "p2", remote: "p3" },
+    hosts: [
+      target(local, () => ({ entries: [], pageInfo: { hasMore: true, nextCursor: "p2" } })),
+      target(remoteHost, () => { throw new Error("offline"); }),
+    ],
+  });
+  expect(batch.cursors).toEqual({ remote: "p3" });
+});
