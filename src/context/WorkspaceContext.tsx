@@ -1,3 +1,4 @@
+import { catalogExtras } from "../lib/catalog";
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { usePaseo } from "./PaseoContext";
 import type {
@@ -1077,7 +1078,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         const providerModels: AgentModel[] = [];
 
         if (Array.isArray(p.models)) {
-          for (const m of p.models) {
+          const extras = catalogExtras(providerId, p.models).map(item => ({ ...item, unconfirmed: true }));
+          for (const m of [...p.models, ...extras]) {
             const thinkingSetIdx = typeof m.thinkingSet === "number" ? m.thinkingSet : -1;
             const tSet =
               thinkingSetIdx >= 0 && thinkingSets[thinkingSetIdx]
@@ -1101,6 +1103,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               hostId: p.hostId || "local",
               providerName: m.metadata?.providerName || p.label || providerId,
               description: m.description,
+              unconfirmed: m.unconfirmed,
               contextWindow: m.contextWindowMaxTokens || m.metadata?.contextWindowMaxTokens || m.contextWindow,
               outputLimit: m.metadata?.limit?.output,
               reasoningSupported: Boolean(tSet?.length),

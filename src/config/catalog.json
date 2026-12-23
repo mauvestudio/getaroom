@@ -1,0 +1,11 @@
+{
+  "additionalModels": [
+    { "provider": "claude", "id": "claude-opus-5-6", "label": "Opus 5.6" }
+  ],
+  "brands": {
+    "claude": "Anthropic", "anthropic": "Anthropic",
+    "codex": "OpenAI", "openai": "OpenAI",
+    "gemini": "Google", "google": "Google",
+    "opencode": "OpenCode", "deepseek": "DeepSeek", "moonshot": "Kimi"
+  }
+}

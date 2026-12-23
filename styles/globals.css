@@ -21,6 +21,12 @@
 }
 
 @theme inline {
+  --color-brand-kimi: var(--brand-kimi);
+  --color-brand-deepseek: var(--brand-deepseek);
+  --color-brand-opencode: var(--brand-opencode);
+  --color-brand-google: var(--brand-google);
+  --color-brand-openai: var(--brand-openai);
+  --color-brand-anthropic: var(--brand-anthropic);
   --font-sans: "Geist Variable", ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --font-brand: "WDXL Lubrifont JPN", "Geist Variable", sans-serif;
@@ -68,6 +74,12 @@
 
 /* Repli avant démarrage = skin Paseo « Clair » (le skin choisi est appliqué par ThemeContext). */
 :root {
+  --brand-kimi: var(--color-pink-700);
+  --brand-deepseek: var(--color-cyan-700);
+  --brand-opencode: var(--color-purple-700);
+  --brand-google: var(--color-blue-700);
+  --brand-openai: var(--color-emerald-700);
+  --brand-anthropic: var(--color-orange-700);
   --radius: 0.625rem;
   --background: #ffffff;
   --foreground: #1a1a1e;
@@ -116,6 +128,12 @@
 
 /* Repli avant démarrage = skin Paseo « Sombre ». */
 .dark {
+  --brand-kimi: var(--color-pink-300);
+  --brand-deepseek: var(--color-cyan-300);
+  --brand-opencode: var(--color-purple-300);
+  --brand-google: var(--color-blue-300);
+  --brand-openai: var(--color-emerald-300);
+  --brand-anthropic: var(--color-orange-300);
   --background: #1E2120;
   --foreground: #fafafa;
   --card: #272A29;

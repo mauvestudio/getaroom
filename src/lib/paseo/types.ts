@@ -155,6 +155,7 @@ export interface ImageAttachment {
 }
 
 export interface AgentModel {
+  unconfirmed?: boolean;
   id: string;
   name: string;
   provider: string;

@@ -1,3 +1,4 @@
+import { brandBadge } from "../../lib/catalog";
 import React, { useState, useMemo } from "react";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { Popover, PopoverTrigger, PopoverContent } from "../ui/popover";
@@ -33,7 +34,7 @@ export function ModelSelector({ providerFilter, value, onSelect, quiet = false }
     const terms = query.split(/\s+/);
     return availableModels.filter((model) => {
       const fields = normalize([model.displayName, model.name, model.id, model.providerName,
-        model.provider, model.agentProvider].join(" "));
+        model.provider, brandBadge(model.provider, model.providerName || model.provider).label, model.agentProvider].join(" "));
       return terms.every((term) => fields.includes(term));
     });
   }, [availableModels, searchQuery]);
@@ -93,12 +94,8 @@ export function ModelSelector({ providerFilter, value, onSelect, quiet = false }
               </div>
             ) : (
               filteredModels.map((model) => {
-                const isSelected =
-                  model.id === effectiveModel ||
-                  effectiveModel.endsWith(`/${model.id}`) ||
-                  model.id.endsWith(`/${effectiveModel}`);
-
-
+                const isSelected = model === current;
+                const badge = brandBadge(model.provider, model.providerName || model.provider);
                 return (
                   <PressButton
                     key={JSON.stringify([model.hostId, model.agentProvider, model.id])}
@@ -133,10 +130,11 @@ export function ModelSelector({ providerFilter, value, onSelect, quiet = false }
 
                       <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground flex-wrap">
                         <span
-                          className="px-1.5 py-0.5 rounded-full font-medium uppercase font-mono bg-muted text-foreground"
+                          className={"px-1.5 py-0.5 rounded-full font-medium uppercase font-mono " + badge.className}
                         >
-                          {model.providerName || model.provider}
+                          {badge.label}
                         </span>
+                        {model.unconfirmed && <span>Disponibilité non confirmée par Paseo</span>}
 
                         {model.contextWindow && (
                           <span className="font-mono bg-muted/60 px-1 py-0.2 rounded-xs">
